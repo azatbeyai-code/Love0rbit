@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
+ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "5194191346").split(",") if x.strip().isdigit()}
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN is missing. Add it to the environment variables.")
