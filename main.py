@@ -33,6 +33,9 @@ TERMS_URL = os.getenv("TERMS_URL", "")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
 MEDIA_ARCHIVE_ENABLED = os.getenv("MEDIA_ARCHIVE_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 MAX_ARCHIVE_MEDIA_BYTES = max(1024 * 1024, int(os.getenv("MAX_ARCHIVE_MEDIA_BYTES", str(19 * 1024 * 1024))))
+AUTO_BACKUP_ENABLED = os.getenv("AUTO_BACKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+BACKUP_INTERVAL_HOURS = max(1, int(os.getenv("BACKUP_INTERVAL_HOURS", "24")))
+BACKUP_RETENTION_COUNT = max(1, int(os.getenv("BACKUP_RETENTION_COUNT", "14")))
 drive_archive = GoogleDriveArchive(
     client_id=os.getenv("GOOGLE_DRIVE_CLIENT_ID", ""),
     client_secret=os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", ""),
@@ -65,7 +68,8 @@ CREATE TABLE IF NOT EXISTS users (
  premium_until TEXT, boost_until TEXT, last_seen TEXT,
  first_seen_at TEXT, registered_at TEXT,
  language_selected INTEGER NOT NULL DEFAULT 0,
- media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT
+ media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT,
+ incognito INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -116,6 +120,27 @@ CREATE TABLE IF NOT EXISTS media_archive_folders (
  drive_folder_id TEXT NOT NULL,
  created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id INTEGER NOT NULL,
+ username TEXT,
+ display_name TEXT,
+ message TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open',
+ created_at TEXT NOT NULL,
+ admin_id INTEGER,
+ reply TEXT,
+ replied_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, created_at);
+CREATE TABLE IF NOT EXISTS db_backups (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ drive_file_id TEXT NOT NULL,
+ filename TEXT NOT NULL,
+ file_size INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'stored'
+);
 """)
 db.commit()
 
@@ -136,6 +161,7 @@ for column, definition in (
     ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent_decided_at", "TEXT"),
+    ("incognito", "INTEGER NOT NULL DEFAULT 0"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -424,6 +450,14 @@ class AdminBroadcast(StatesGroup):
     message = State()
 
 
+class SupportFlow(StatesGroup):
+    message = State()
+
+
+class AdminSupportReply(StatesGroup):
+    message = State()
+
+
 class FilterEdit(StatesGroup):
     min_age = State()
     max_age = State()
@@ -480,6 +514,7 @@ async def show_next(message: Message, user_id: int):
       AND u.age BETWEEN ? AND ?
       AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
+      AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until <= ?)
       AND ( ?='all' OR u.looking_for IN (?, 'all') )
       AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
       AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
@@ -487,7 +522,8 @@ async def show_next(message: Message, user_id: int):
       ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
           me["looking_for"], me["looking_for"], me["gender"], me["gender"],
-          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat()))
+          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat(),
+          datetime.now(timezone.utc).isoformat()))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
         return
@@ -923,12 +959,13 @@ async def main():
         status = "Faol" if is_premium(uid) else "Faol emas"
         await message.answer(
             f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\n\n"
-            f"Imkoniyatlar: kunlik Like cheklovisiz va profilni 24 soatga yuqoriga ko‘tarish.\n"
+            f"Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.\n"
             f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
             "To‘lov Telegram Stars orqali amalga oshiriladi.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=f"⭐ {PREMIUM_PRICE_STARS} Stars — xarid qilish", callback_data="premium:buy")
-            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")]])
+            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")],
+               [InlineKeyboardButton(text="🕶 Incognito rejimini yoqish/o‘chirish", callback_data="premium:incognito")]])
         )
 
     @dp.callback_query(F.data == "premium:boost")
@@ -951,6 +988,25 @@ async def main():
         run("UPDATE users SET boost_until=? WHERE id=?", (expiry, uid))
         await call.answer("Profilingiz 24 soatga yuqoriga ko‘tarildi!", show_alert=True)
         await call.message.answer(f"🚀 Profilingiz qidiruvda ustuvor ko‘rsatiladi. Amal qilish muddati: {expiry}")
+
+    @dp.callback_query(F.data == "premium:incognito")
+    async def premium_incognito(call: CallbackQuery):
+        uid = call.from_user.id
+        row = one("SELECT incognito FROM users WHERE id=? AND banned=0", (uid,))
+        if not row:
+            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            return
+        currently_on = bool(row["incognito"])
+        if not is_premium(uid) and not currently_on:
+            await call.answer("Incognito rejimi Premium uchun.", show_alert=True)
+            return
+        new_value = 0 if currently_on else 1
+        run("UPDATE users SET incognito=? WHERE id=?", (new_value, uid))
+        await call.answer("Incognito yoqildi." if new_value else "Incognito o‘chirildi.", show_alert=True)
+        await call.message.answer(
+            "🕶 Profilingiz Premium muddati davomida boshqalarga ko‘rinmaydi." if new_value
+            else "Profilingiz qidiruvda yana ko‘rinadi."
+        )
 
     @dp.callback_query(F.data == "premium:buy")
     async def premium_buy(call: CallbackQuery):
