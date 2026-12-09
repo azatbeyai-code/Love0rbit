@@ -635,10 +635,12 @@ async def send_profile(target, u, with_actions=True, lang="uz"):
         await target.answer(caption, reply_markup=markup)
 
 
-async def start_registration(message: Message, state: FSMContext):
+async def start_registration(message: Message, state: FSMContext, user_id: int | None = None):
+    uid = int(user_id or message.from_user.id)
+    lang = get_language(uid)
     await state.clear()
     await state.set_state(Register.name)
-    await message.answer(tr(get_language(message.from_user.id), "registration_name_prompt"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
+    await message.answer(tr(lang, "registration_name_prompt"), reply_markup=main_menu(lang, uid))
 
 
 def find_next_candidate(user_id: int):
@@ -754,7 +756,7 @@ async def main():
         elif profile and profile["name"]:
             await call.message.answer(tr(get_language(uid), "consent_registered"), reply_markup=main_menu(get_language(uid), uid))
         else:
-            await start_registration(call.message, state)
+            await start_registration(call.message, state, call.from_user.id)
 
     @dp.message(Command("media_consent"))
     async def media_consent_menu(message: Message):
