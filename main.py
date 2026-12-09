@@ -754,7 +754,7 @@ async def main():
     async def language_set(call: CallbackQuery):
         lang = call.data.split(":", 1)[1]
         if lang not in {"uz", "ru", "en"}:
-            await call.answer("Invalid language", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "language_invalid"), show_alert=True)
             return
         uid = call.from_user.id
         now = datetime.now(timezone.utc).isoformat()
@@ -771,7 +771,9 @@ async def main():
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
         await state.clear()
-        await message.answer("Amal bekor qilindi.", reply_markup=main_menu())
+        lang = get_language(message.from_user.id)
+        cancel_text = {"uz":"Amal bekor qilindi.", "ru":"Действие отменено.", "en":"Action cancelled."}[lang]
+        await message.answer(cancel_text, reply_markup=main_menu(lang))
 
     @dp.message(Register.name)
     async def reg_name(message: Message, state: FSMContext):
@@ -1145,42 +1147,37 @@ async def main():
     async def settings_info(message: Message):
         lang = get_language(message.from_user.id)
         lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
-        support = f"\nYordam: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
-        await message.answer(
-            f"⚙️ <b>Sozlamalar</b>\nTil: {lang_label}\n\n"
-            "/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n"
-            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish"
-            + support
-        )
+        support = f"\nSupport: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
+        await message.answer(tr(lang, "settings_title") + "\\n" + tr(lang, "settings_body", language=lang_label) + support)
 
     @dp.callback_query(F.data.startswith("like:"))
     async def like(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL AND age>=18", (target,)):
-            await call.answer("Bu anketa mavjud emas.", show_alert=True)
+            await call.answer(tr(get_language(uid), "like_invalid"), show_alert=True)
             return
         if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (uid,)):
-            await call.answer("Avval profilingizni faollashtiring.", show_alert=True)
+            await call.answer(tr(get_language(uid), "profile_inactive"), show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
-            await call.answer("Bu profil bilan aloqa cheklangan.", show_alert=True)
+            await call.answer(tr(get_language(uid), "profile_blocked"), show_alert=True)
             return
         if not allow_action(uid, "like", 30, 60):
-            await call.answer("Juda tez Like yuboryapsiz. Biroz kuting.", show_alert=True)
+            await call.answer(tr(get_language(uid), "like_rate_limit"), show_alert=True)
             return
         if not is_premium(uid):
             today = datetime.now(timezone.utc).date().isoformat()
             used = one("SELECT COUNT(*) n FROM likes WHERE liker=? AND substr(created_at,1,10)=?", (uid, today))["n"]
             if used >= 20:
-                await call.answer("Kunlik 20 ta Like limiti tugadi. Premium orqali cheksiz Like oling.", show_alert=True)
+                await call.answer(tr(get_language(uid), "like_daily_limit"), show_alert=True)
                 return
         run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
             (uid, target, datetime.now(timezone.utc).isoformat()))
-        await call.answer("Like yuborildi ❤️")
+        await call.answer(tr(get_language(uid), "like_sent"))
         mutual = one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid))
         if mutual:
-            await call.message.answer("🎉 <b>Bu o‘zaro match!</b> Endi Suhbatlar bo‘limidan yozishingiz mumkin.")
+            await call.message.answer(tr(get_language(uid), "like_match"))
             try:
                 await bot.send_message(target, "🎉 Sizda yangi o‘zaro match bor! ❤️ Suhbatlar bo‘limiga kiring.")
             except Exception:
@@ -1194,7 +1191,7 @@ async def main():
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
         run("INSERT OR IGNORE INTO skips(skipper,skipped) VALUES(?,?)", (call.from_user.id, target))
-        await call.answer("O‘tkazildi")
+        await call.answer(tr(get_language(call.from_user.id), "skip_done"))
         await show_next(call.message, call.from_user.id)
 
     @dp.callback_query(F.data.startswith("openmatch:"))
@@ -1294,7 +1291,7 @@ async def main():
             return
         run("INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)", (call.from_user.id, target))
         run("DELETE FROM likes WHERE (liker=? AND liked=?) OR (liker=? AND liked=?)", (call.from_user.id,target,target,call.from_user.id))
-        await call.answer("Foydalanuvchi bloklandi.", show_alert=True)
+        await call.answer(tr(get_language(call.from_user.id), "block_done"), show_alert=True)
         await call.message.edit_reply_markup(reply_markup=None)
 
     @dp.callback_query(F.data.startswith("report:"))
