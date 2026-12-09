@@ -1718,12 +1718,13 @@ async def main():
             await message.answer("Bu bo‘lim faqat administrator uchun.")
             return
         users = one("SELECT COUNT(*) n FROM users")["n"]
-        active = one("SELECT COUNT(*) n FROM users WHERE active=1")["n"]
+        active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0 AND moderation_status='approved'")["n"]
+        pending_profiles = one("SELECT COUNT(*) n FROM users WHERE moderation_status='pending' AND banned=0")["n"]
         reports = one("SELECT COUNT(*) n FROM reports WHERE status='open'")["n"]
         banned = one("SELECT COUNT(*) n FROM users WHERE banned=1")["n"]
         await message.answer(
-            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\n"
-            f"Ochiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
+            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol tasdiqlangan profil: {active}\n"
+            f"Tekshiruvdagi anketalar: {pending_profiles}\nOchiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
