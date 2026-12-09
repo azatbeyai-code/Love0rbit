@@ -568,6 +568,13 @@ TEXTS.update({
     "profile_review_approved_label": {"uz": "Tasdiqlangan", "ru": "Одобрена", "en": "Approved"},
 })
 
+TEXTS.update({
+    "edit_gender_button": {"uz": "⚧ Jins", "ru": "⚧ Пол", "en": "⚧ Gender"},
+    "edit_preference_button": {"uz": "💞 Kim bilan tanishish", "ru": "💞 Кого ищу", "en": "💞 Who I want to meet"},
+    "edit_gender_prompt": {"uz": "Jinsingizni tanlang:", "ru": "Выберите свой пол:", "en": "Choose your gender:"},
+    "edit_preference_prompt": {"uz": "Kim bilan tanishmoqchisiz?", "ru": "С кем вы хотите познакомиться?", "en": "Who would you like to meet?"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
