@@ -165,10 +165,6 @@ async def show_matches(message: Message, user_id: int):
     await message.answer("💞 <b>O‘zaro matchlaringiz:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
-@staticmethod
-def _unused():
-    pass
-
 
 async def main():
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -409,10 +405,10 @@ async def main():
         await message.answer("Shikoyatingiz moderatorlarga yuborildi. Rahmat.")
 
     @dp.message(F.text == "👤 Anketam")
-    async def my_profile(message: Message):
+    async def my_profile(message: Message, state: FSMContext):
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if not u:
-            await start_registration(message, dp.fsm.get_context(bot=bot, chat_id=message.chat.id, user_id=message.from_user.id))
+            await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False)
 
