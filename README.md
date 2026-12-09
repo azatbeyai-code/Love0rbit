@@ -6,15 +6,16 @@ An 18+ Telegram dating bot built with Python, aiogram 3 and SQLite.
 
 - 18+ onboarding with explicit consent and language selection (Uzbek, Russian, English menu labels)
 - Profile with name, age, gender, preference, city, bio and optional photo
-- Profile editing, hide/show, confirmed account deletion and personal data export via `/mydata`
+- Button-driven main menu for discovery, matches, incoming Likes, chats, profile, filters, Premium, settings, help and profile visibility
+- Profile editing, hide/show, confirmed account deletion and personal data export from Settings (commands remain optional fallbacks)
 - Profile discovery with mutual gender preferences, age and city filters
 - Likes, mutual matches, incoming likes and bot-relayed private chat
 - Block and report flows with basic rate limits
 - Free tier: up to 20 likes per UTC day; Premium removes this Like cap
-- Telegram Stars Premium checkout and payment receipt processing
+- Telegram Stars Premium checkout (default 100 Stars / 30 days), payment receipt verification, subscription status and recent payment history
 - Admin statistics, report review, account restrictions, broadcast, support-ticket replies and CSV export
 - Manual database backup and validated admin restore; optional daily private Google Drive backups with configurable retention
-- Premium profile boost and Incognito mode while Premium is active
+- Premium includes unlimited daily Likes (anti-spam rate limits remain), 24-hour profile Boost and Incognito mode while Premium is active
 - SQLite-backed FSM state so in-progress flows survive process restarts
 - Optional consent-based private Google Drive archive for profile/chat media, with per-user folders and admin deletion controls
 - HTML escaping for profile text and generic user-facing error handling
@@ -63,9 +64,9 @@ See [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md) for the OAuth steps, FadeHost
 
 ## Private Google Drive media archive
 
-The archive is optional and disabled by default. To enable it, create a Google Cloud project, enable the Google Drive API, create an OAuth client for a user account, and obtain an offline refresh token with the `drive.file` scope. Put the client ID, client secret, refresh token, and `MEDIA_ARCHIVE_ENABLED=true` into FadeHost environment variables only; never commit them to GitHub. A user OAuth token stores the files in the authorized Google account's Drive quota. Do not use a service account if you expect files to belong to your personal My Drive.
+The archive is optional and disabled by default. To enable it, create a Google Cloud project, enable the Google Drive API, create an OAuth client for a user account, and obtain an offline refresh token with the `drive.file` scope. The admin sees Drive connection status from the in-bot Admin panel; users manage their optional consent from Settings. Consent is not collected by sending OAuth secrets through Telegram. Put the client ID, client secret, refresh token, and `MEDIA_ARCHIVE_ENABLED=true` into FadeHost environment variables only; never commit them to GitHub. A user OAuth token stores the files in the authorized Google account's Drive quota. Do not use a service account if you expect files to belong to your personal My Drive.
 
-When enabled, users are asked separately whether they agree to media archiving. Chat media is archived only when both chat participants have opted in. Files are private and no public Drive permissions are created. Files are uploaded from memory rather than saved to the FadeHost filesystem. Users can revoke archive consent with `/media_consent`; this triggers deletion of their archived files, with failures marked for admin retry. The admin can inspect/delete archived files from `/admin`; `/drive_status` reports configuration status. The admin can create an immediate database backup with `/backup` and restore a validated current-version SQLite backup with `/restore`; the restore flow sends a pre-restore copy to the admin before replacing the live database. Optional automatic backups can be enabled with `AUTO_BACKUP_ENABLED=true`. Account deletion also attempts to remove archived files; failed deletions are marked for admin retry. Keep in mind that Telegram itself still processes messages and media sent through the bot.
+When enabled, users are asked separately whether they agree to media archiving. Chat media is archived only when both chat participants have opted in. Files are private and no public Drive permissions are created. Files are uploaded from memory rather than saved to the FadeHost filesystem. Users can grant or revoke archive consent from Settings (the `/media_consent` command remains an optional fallback); this triggers deletion of their archived files, with failures marked for admin retry. The admin can inspect/delete archived files and check Drive connection status from the in-bot Admin panel (the `/admin` and `/drive_status` commands remain optional fallbacks). The admin can create an immediate database backup with `/backup` and restore a validated current-version SQLite backup with `/restore`; the restore flow sends a pre-restore copy to the admin before replacing the live database. Optional automatic backups can be enabled with `AUTO_BACKUP_ENABLED=true`. Account deletion also attempts to remove archived files; failed deletions are marked for admin retry. Keep in mind that Telegram itself still processes messages and media sent through the bot.
 
 ## Important limitations
 

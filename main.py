@@ -500,6 +500,8 @@ MENU_TEXTS = {
     "hide": ["🙈 Profilni yashirish", "🙈 Скрыть анкету", "🙈 Hide profile"],
     "delete": ["🗑 Profilni o‘chirish", "🗑 Удалить анкету", "🗑 Delete profile"],
     "help": ["ℹ️ Yordam", "ℹ️ Помощь", "ℹ️ Help"],
+    "show": ["👁 Profilni ko‘rsatish", "👁 Показать анкету", "👁 Show profile"],
+    "stopchat": ["⏹ Suhbatni tugatish", "⏹ Завершить чат", "⏹ End chat"],
 }
 
 
@@ -539,18 +541,20 @@ def consent_keyboard(lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def main_menu(lang="uz"):
+def main_menu(lang="uz", user_id=None):
     idx = {"uz": 0, "ru": 1, "en": 2}.get(lang, 0)
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=MENU_TEXTS["browse"][idx]), KeyboardButton(text=MENU_TEXTS["matches"][idx])],
-            [KeyboardButton(text=MENU_TEXTS["likes"][idx]), KeyboardButton(text=MENU_TEXTS["chats"][idx])],
-            [KeyboardButton(text=MENU_TEXTS["profile"][idx]), KeyboardButton(text=MENU_TEXTS["filters"][idx])],
-            [KeyboardButton(text=MENU_TEXTS["premium"][idx]), KeyboardButton(text=MENU_TEXTS["settings"][idx])],
-            [KeyboardButton(text=MENU_TEXTS["hide"][idx]), KeyboardButton(text=MENU_TEXTS["delete"][idx])],
-            [KeyboardButton(text=MENU_TEXTS["help"][idx])]
-        ], resize_keyboard=True
-    )
+    rows = [
+        [KeyboardButton(text=MENU_TEXTS["browse"][idx]), KeyboardButton(text=MENU_TEXTS["matches"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["likes"][idx]), KeyboardButton(text=MENU_TEXTS["chats"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["profile"][idx]), KeyboardButton(text=MENU_TEXTS["filters"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["premium"][idx]), KeyboardButton(text=MENU_TEXTS["settings"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["show"][idx]), KeyboardButton(text=MENU_TEXTS["hide"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["delete"][idx]), KeyboardButton(text=MENU_TEXTS["stopchat"][idx])],
+        [KeyboardButton(text=MENU_TEXTS["help"][idx])],
+    ]
+    if user_id in ADMIN_IDS:
+        rows.append([KeyboardButton(text={"uz":"🛠 Admin panel","ru":"🛠 Админ-панель","en":"🛠 Admin panel"}[lang])])
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
 class Register(StatesGroup):
@@ -631,10 +635,12 @@ async def send_profile(target, u, with_actions=True, lang="uz"):
         await target.answer(caption, reply_markup=markup)
 
 
-async def start_registration(message: Message, state: FSMContext):
+async def start_registration(message: Message, state: FSMContext, user_id: int | None = None):
+    uid = int(user_id or message.from_user.id)
+    lang = get_language(uid)
     await state.clear()
     await state.set_state(Register.name)
-    await message.answer(tr(get_language(message.from_user.id), "registration_name_prompt"), reply_markup=main_menu(get_language(message.from_user.id)))
+    await message.answer(tr(lang, "registration_name_prompt"), reply_markup=main_menu(lang, uid))
 
 
 def find_next_candidate(user_id: int):
@@ -727,7 +733,7 @@ async def main():
             run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
             lang = get_language(message.from_user.id)
             greetings = {"uz":"💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", "ru":"💞 Love0rbit — здесь начинаются новые знакомства!", "en":"💞 Love0rbit — new connections start here!"}
-            await message.answer(greetings[lang], reply_markup=main_menu(lang))
+            await message.answer(greetings[lang], reply_markup=main_menu(lang, message.from_user.id))
         else:
             await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
@@ -748,9 +754,9 @@ async def main():
             lang = get_language(uid)
             await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
         elif profile and profile["name"]:
-            await call.message.answer(tr(get_language(uid), "consent_registered"), reply_markup=main_menu(get_language(uid)))
+            await call.message.answer(tr(get_language(uid), "consent_registered"), reply_markup=main_menu(get_language(uid), uid))
         else:
-            await start_registration(call.message, state)
+            await start_registration(call.message, state, call.from_user.id)
 
     @dp.message(Command("media_consent"))
     async def media_consent_menu(message: Message):
@@ -759,6 +765,67 @@ async def main():
             return
         lang = get_language(message.from_user.id)
         await message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
+
+    @dp.callback_query(F.data == "settings:language")
+    async def settings_language(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        await call.message.answer(
+            {"uz":"Tilni tanlang:","ru":"Выберите язык:","en":"Choose language:"}[lang],
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+            ])
+        )
+        await call.answer()
+
+    @dp.callback_query(F.data == "settings:media")
+    async def settings_media(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        if not MEDIA_ARCHIVE_ACTIVE:
+            await call.message.answer(tr(lang, "media_archive_off"))
+        else:
+            await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
+        await call.answer()
+
+    @dp.callback_query(F.data == "settings:show")
+    async def settings_show_profile(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        profile = one("SELECT moderation_status,banned FROM users WHERE id=?", (uid,))
+        if not profile or profile["banned"]:
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
+            return
+        if profile["moderation_status"] != "approved":
+            await call.answer(tr(lang, "profile_pending_blocked"), show_alert=True)
+            return
+        run("UPDATE users SET active=1 WHERE id=?", (uid,))
+        await call.message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang, uid))
+        await call.answer()
+
+    @dp.callback_query(F.data == "settings:data")
+    async def settings_export_data(call: CallbackQuery):
+        uid = call.from_user.id
+        profile = one("SELECT * FROM users WHERE id=?", (uid,))
+        lang = get_language(uid)
+        if not profile:
+            await call.answer(tr(lang, "mydata_missing"), show_alert=True)
+            return
+        payload = {
+            "profile": dict(profile),
+            "counts": {
+                "likes_sent": one("SELECT COUNT(*) n FROM likes WHERE liker=?", (uid,))["n"],
+                "likes_received": one("SELECT COUNT(*) n FROM likes WHERE liked=?", (uid,))["n"],
+                "matches": one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=?", (uid,))["n"],
+            },
+            "reports_submitted": [dict(row) for row in all_rows("SELECT id,reported,reason,created_at,status FROM reports WHERE reporter=? ORDER BY id", (uid,))],
+            "support_tickets": [dict(row) for row in all_rows("SELECT id,message,status,created_at,reply,replied_at FROM support_tickets WHERE user_id=? ORDER BY id", (uid,))],
+            "media_archive": [dict(row) for row in all_rows("SELECT category,media_type,filename,mime_type,file_size,created_at,status FROM media_archive WHERE user_id=? ORDER BY id", (uid,))],
+            "payments": [dict(row) for row in all_rows("SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id", (uid,))],
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+        await call.message.answer_document(BufferedInputFile(content, filename="loveorbit_my_data.json"), caption={"uz":"📦 Shaxsiy ma’lumotlaringiz nusxasi","ru":"📦 Копия ваших персональных данных","en":"📦 Copy of your personal data"}[lang])
+        await call.answer()
 
     @dp.callback_query(F.data.startswith("media_consent:"))
     async def media_consent_set(call: CallbackQuery, state: FSMContext):
@@ -792,9 +859,9 @@ async def main():
         await call.answer(tr(get_language(uid), "media_choice_saved_deleted" if choice == "no" else "consent_saved"))
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
         if profile and profile["name"]:
-            await call.message.answer(tr(get_language(uid), "media_choice_saved"), reply_markup=main_menu(get_language(uid)))
+            await call.message.answer(tr(get_language(uid), "media_choice_saved"), reply_markup=main_menu(get_language(uid), uid))
         else:
-            await start_registration(call.message, state)
+            await start_registration(call.message, state, call.from_user.id)
 
     @dp.message(Command("lang"))
     async def language_menu(message: Message):
@@ -814,19 +881,34 @@ async def main():
         now = datetime.now(timezone.utc).isoformat()
         run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
-        prompts = {
-            "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
-            "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
-            "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
-        }
         await call.answer()
-        await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+        existing = one("SELECT consent_at,name,media_consent_decided_at FROM users WHERE id=?", (uid,))
+        if existing and existing["consent_at"]:
+            if MEDIA_ARCHIVE_ACTIVE and existing["media_consent_decided_at"] is None:
+                await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
+            else:
+                notice = {"uz":"✅ Til muvaffaqiyatli o‘zgartirildi.","ru":"✅ Язык успешно изменён.","en":"✅ Language updated."}[lang]
+                await call.message.answer(notice, reply_markup=main_menu(lang, uid))
+        else:
+            prompts = {
+                "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
+                "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
+                "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
+            }
+            await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+
+    @dp.callback_query(F.data == "flow:cancel")
+    async def cancel_flow_button(call: CallbackQuery, state: FSMContext):
+        await state.clear()
+        lang = get_language(call.from_user.id)
+        await call.message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang, call.from_user.id))
+        await call.answer()
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
         await state.clear()
         lang = get_language(message.from_user.id)
-        await message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(Register.name)
     async def reg_name(message: Message, state: FSMContext):
@@ -915,7 +997,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
@@ -934,7 +1016,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
     @dp.message(Register.photo)
     async def reg_photo_invalid(message: Message):
@@ -1049,7 +1131,7 @@ async def main():
         await state.clear()
         await message.answer(
             tr(lang, "filter_age_saved", minimum=minimum, maximum=maximum),
-            reply_markup=main_menu(lang)
+            reply_markup=main_menu(lang, message.from_user.id)
         )
 
     @dp.callback_query(F.data == "filter:city")
@@ -1072,7 +1154,7 @@ async def main():
         await state.clear()
         await message.answer(
             tr(lang, "filter_city_saved", city=city or tr(lang, "all_cities")),
-            reply_markup=main_menu(lang)
+            reply_markup=main_menu(lang, message.from_user.id)
         )
 
     @dp.callback_query(F.data == "filter:reset")
@@ -1130,7 +1212,7 @@ async def main():
         if duplicate_payment:
             await message.answer("Bu to‘lov avval qayta ishlangan.")
             return
-        await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang, uid))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
     async def premium_info(message: Message):
@@ -1143,11 +1225,18 @@ async def main():
         expiry = premium_row["premium_until"] or "—"
         status = tr(lang, "premium_active" if is_premium(uid) else "premium_inactive")
         incognito_status = tr(lang, "premium_incognito_on" if premium_row["incognito"] and is_premium(uid) else "premium_incognito_off")
+        payment_rows = all_rows("SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,))
+        payment_history = ""
+        if payment_rows:
+            payment_history = "\n\n" + ({"uz":"🧾 Oxirgi to‘lovlar:","ru":"🧾 Последние платежи:","en":"🧾 Recent payments:"}[lang]) + "\n" + "\n".join(
+                f"• {row['amount']} {row['currency']} · {row['created_at'][:10]}" for row in payment_rows
+            )
         text = (
             tr(lang, "premium_title") + "\n"
             + tr(lang, "premium_status_text", status=status, expiry=expiry, incognito=incognito_status)
             + tr(lang, "premium_features") + "\n"
             + tr(lang, "premium_price", price=PREMIUM_PRICE_STARS, days=PREMIUM_DAYS)
+            + payment_history
         )
         await message.answer(
             text,
@@ -1220,10 +1309,23 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["settings"]))
     async def settings_info(message: Message):
-        lang = get_language(message.from_user.id)
+        uid = message.from_user.id
+        lang = get_language(uid)
         lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
+        row = one("SELECT media_consent FROM users WHERE id=?", (uid,))
+        if MEDIA_ARCHIVE_ACTIVE:
+            archive_status = ({"uz":"Rozilik berilgan","ru":"Согласие дано","en":"Consent granted"} if row and row["media_consent"] else {"uz":"Rozilik berilmagan","ru":"Согласие не дано","en":"Consent not granted"})[lang]
+        else:
+            archive_status = ({"uz":"Google Drive hali ulanmagan","ru":"Google Drive ещё не подключён","en":"Google Drive is not connected yet"})[lang]
+        body = tr(lang, "settings_body", language=lang_label) + "\n" + ({"uz":"Media arxivi: ","ru":"Медиаархив: ","en":"Media archive: "}[lang]) + archive_status
         support = f"\nSupport: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
-        await message.answer(tr(lang, "settings_title") + "\n" + tr(lang, "settings_body", language=lang_label) + support)
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text={"uz":"🌐 Tilni o‘zgartirish","ru":"🌐 Изменить язык","en":"🌐 Change language"}[lang], callback_data="settings:language")],
+            [InlineKeyboardButton(text={"uz":"🗂 Media arxivi roziligi","ru":"🗂 Согласие на медиаархив","en":"🗂 Media archive consent"}[lang], callback_data="settings:media")],
+            [InlineKeyboardButton(text={"uz":"👁 Profilni qayta ko‘rsatish","ru":"👁 Снова показывать анкету","en":"👁 Make profile visible"}[lang], callback_data="settings:show")],
+            [InlineKeyboardButton(text={"uz":"📦 Ma’lumotlarim nusxasi","ru":"📦 Копия моих данных","en":"📦 Export my data"}[lang], callback_data="settings:data")],
+        ])
+        await message.answer(tr(lang, "settings_title") + "\n" + body + support, reply_markup=kb)
 
     @dp.callback_query(F.data.startswith("like:"))
     async def like(call: CallbackQuery):
@@ -1321,12 +1423,13 @@ async def main():
         await call.answer()
 
     @dp.message(Command("stopchat"))
+    @dp.message(F.text.in_(MENU_TEXTS["stopchat"]))
     async def stop_chat(message: Message, state: FSMContext):
         await state.clear()
         lang = get_language(message.from_user.id)
-        await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, message.from_user.id))
 
-    @dp.message(ChatFlow.chatting)
+    @dp.message(ChatFlow.chatting, ~F.text.in_([label for labels in MENU_TEXTS.values() for label in labels]))
     async def relay_chat(message: Message, state: FSMContext):
         data = await state.get_data()
         target = data.get("chat_target")
@@ -1471,8 +1574,12 @@ async def main():
             return
         prompt_key, next_state = prompt_keys[field]
         await state.set_state(next_state)
-        cancel_text = {"uz":"Bekor qilish","ru":"Отмена","en":"Cancel"}[lang]
-        await call.message.answer(tr(lang, prompt_key) + f"\n{cancel_text}: /cancel")
+        await call.message.answer(
+            tr(lang, prompt_key),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"✖️ Bekor qilish","ru":"✖️ Отмена","en":"✖️ Cancel"}[lang], callback_data="flow:cancel")
+            ]])
+        )
         await call.answer()
 
     @dp.message(ProfileEdit.name)
@@ -1484,7 +1591,7 @@ async def main():
             return
         run("UPDATE users SET name=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.age)
     async def profile_edit_age(message: Message, state: FSMContext):
@@ -1499,7 +1606,7 @@ async def main():
             return
         run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.gender)
     async def profile_edit_gender(message: Message, state: FSMContext):
@@ -1510,7 +1617,7 @@ async def main():
             return
         run("UPDATE users SET gender=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.looking_for)
     async def profile_edit_preference(message: Message, state: FSMContext):
@@ -1521,7 +1628,7 @@ async def main():
             return
         run("UPDATE users SET looking_for=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.city)
     async def profile_edit_city(message: Message, state: FSMContext):
@@ -1532,7 +1639,7 @@ async def main():
             return
         run("UPDATE users SET city=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
@@ -1542,14 +1649,14 @@ async def main():
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
         run("UPDATE users SET photo_id=?,moderation_status='pending' WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo, Command("removephoto"))
     async def profile_remove_photo(message: Message, state: FSMContext):
         lang = get_language(message.from_user.id)
         run("UPDATE users SET photo_id=NULL,moderation_status='pending' WHERE id=?", (message.from_user.id,))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
@@ -1565,7 +1672,7 @@ async def main():
             return
         run("UPDATE users SET bio=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
@@ -1574,6 +1681,7 @@ async def main():
         await message.answer(tr(lang, "profile_hidden"))
 
     @dp.message(Command("show"))
+    @dp.message(F.text.in_(MENU_TEXTS["show"]))
     async def show_profile(message: Message):
         lang = get_language(message.from_user.id)
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
@@ -1587,7 +1695,7 @@ async def main():
             await message.answer(tr(lang, "profile_pending_blocked"))
             return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
-        await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang, message.from_user.id))
 
     async def purge_user_account(uid: int):
         archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=?", (uid,))
@@ -1624,7 +1732,7 @@ async def main():
     async def delete_profile_cancel(call: CallbackQuery):
         lang = get_language(call.from_user.id)
         await call.answer(tr(lang, "delete_cancel"))
-        await call.message.answer(tr(lang, "delete_cancelled"), reply_markup=main_menu(lang))
+        await call.message.answer(tr(lang, "delete_cancelled"), reply_markup=main_menu(lang, call.from_user.id))
 
     @dp.callback_query(F.data == "delete:confirm")
     async def delete_profile_confirm(call: CallbackQuery):
@@ -1673,14 +1781,9 @@ async def main():
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
         lang = get_language(message.from_user.id)
-        commands = {
-            "uz": "\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/support — administratorga murojaat\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
-            "ru": "\n\n/start — начать\n/show — показать анкету\n/stopchat — завершить чат\n/support — написать администратору\n/mydata — мои данные\n/cancel — отменить",
-            "en": "\n\n/start — start\n/show — show profile\n/stopchat — end chat\n/support — contact admin\n/mydata — my data\n/cancel — cancel",
-        }
         button = {"uz":"✉️ Administratorga yozish","ru":"✉️ Написать администратору","en":"✉️ Contact administrator"}[lang]
         await message.answer(
-            tr(lang, "help_text") + commands[lang],
+            tr(lang, "help_text"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=button, callback_data="support:start")
             ]])
@@ -1763,6 +1866,7 @@ async def main():
         await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
 
     @dp.message(Command("admin"))
+    @dp.message(F.text.in_(["🛠 Admin panel", "🛠 Админ-панель"]))
     async def admin(message: Message):
         if message.from_user.id not in ADMIN_IDS:
             await message.answer("Bu bo‘lim faqat administrator uchun.")
@@ -1788,6 +1892,7 @@ async def main():
                 [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
                 [InlineKeyboardButton(text="♻️ Bazani tiklash", callback_data="admin:restore")],
                 [InlineKeyboardButton(text="👑 Premium boshqaruvi", callback_data="admin:premium")],
+                [InlineKeyboardButton(text="☁️ Google Drive holati", callback_data="admin:drive")],
             ])
         )
 
@@ -1802,6 +1907,23 @@ async def main():
             await state.set_state(AdminBroadcast.message)
         elif action == "backup":
             await send_admin_backup(call.message, bot)
+        elif action == "drive":
+            connection_status = "OAuth sozlamalari kiritilmagan"
+            root_status = "—"
+            if drive_archive.configured:
+                try:
+                    root_status = await drive_archive.ensure_root_folder()
+                    connection_status = "Google Drive API bilan aloqa muvaffaqiyatli"
+                except Exception as exc:
+                    logging.exception("Drive status check failed")
+                    connection_status = "Ulanishda xatolik: " + str(exc)[:250]
+            media_count = one("SELECT COUNT(*) n FROM media_archive WHERE status='archived'")["n"]
+            await call.message.answer(
+                f"☁️ <b>Google Drive holati</b>\nArxiv: {'yoqilgan' if MEDIA_ARCHIVE_ACTIVE else 'o‘chiq'}\n"
+                f"OAuth: {'sozlangan' if drive_archive.configured else 'sozlanmagan'}\n"
+                f"Ulanish: {escape(connection_status)}\nPapka ID: <code>{escape(root_status)}</code>\n"
+                f"Arxivlangan media: {media_count}\nFayllar ommaviy ulashilmaydi."
+            )
         elif action == "restore":
             await state.set_state(RestoreFlow.upload)
             await call.message.answer(
@@ -2244,7 +2366,7 @@ async def main():
     async def fallback(message: Message):
         if message.text and message.text.startswith("/"):
             return
-        await message.answer(tr(get_language(message.from_user.id), "fallback"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "fallback"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
     @dp.errors()
     async def global_error_handler(event):

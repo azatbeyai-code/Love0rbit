@@ -246,9 +246,9 @@ TEXTS = {
         "en": "You can submit up to 3 support tickets per hour.",
     },
     "help_text": {
-        "uz": "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.",
-        "ru": "Love0rbit — сервис знакомств 18+. Создайте анкету, просматривайте профили, ставьте Like и общайтесь после взаимного совпадения. Подозрительных пользователей можно блокировать или отправлять на них жалобу.",
-        "en": "Love0rbit is an 18+ dating bot. Create a profile, browse people, send Likes and chat after a mutual match. Block or report suspicious users.",
+        "uz": "Love0rbit — 18+ tanishuv platformasi. Pastdagi menyudan anketalarni ko‘ring, Like yuboring, o‘zaro matchdan so‘ng suhbatlashing. Profil, qidiruv, Premium va maxfiylik sozlamalari ham menyuda. Shubhali profilni bloklang yoki shikoyat qiling.",
+        "ru": "Love0rbit — платформа знакомств 18+. Используйте меню ниже: просматривайте анкеты, ставьте Like и общайтесь после взаимного совпадения. Профиль, поиск, Premium и настройки приватности доступны в меню. Подозрительные анкеты можно блокировать или отправлять жалобы.",
+        "en": "Love0rbit is an 18+ dating platform. Use the menu below to browse profiles, send Likes and chat after a mutual match. Profile, search, Premium and privacy settings are available from the menu. Block or report suspicious profiles.",
     },
 }
 
@@ -372,9 +372,9 @@ TEXTS.update({
         "en": "Status: {status}\nExpires: {expiry}\nIncognito: {incognito}\n\n",
     },
     "premium_features": {
-        "uz": "Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.",
-        "ru": "Возможности: безлимитные Like, Boost на 24 часа и режим инкогнито.",
-        "en": "Features: unlimited Likes, a 24-hour Boost and Incognito mode.",
+        "uz": "Premium imkoniyatlari:\n• Kunlik 20 ta bepul Like chegarasisiz Like yuborish (tezlikka qarshi himoya saqlanadi).\n• 24 soatlik Boost — profilingiz qidiruvda ustuvor ko‘rsatiladi.\n• Incognito — profilingiz yangi foydalanuvchilar qidiruvida yashiriladi.\n• Obuna holati va to‘lovlar tarixini ko‘rish.",
+        "ru": "Возможности Premium:\n• Like без дневного лимита в 20 отметок (защита от слишком частых действий сохраняется).\n• Boost на 24 часа — анкета получает приоритет в поиске.\n• Инкогнито — анкета скрывается из поиска новых пользователей.\n• Просмотр статуса подписки и истории платежей.",
+        "en": "Premium features:\n• Likes without the free daily limit of 20 (anti-spam rate limits still apply).\n• 24-hour Boost — your profile gets priority in discovery.\n• Incognito — your profile is hidden from new discovery searches.\n• View subscription status and payment history.",
     },
     "premium_price": {
         "uz": "Narx: {price} Telegram Stars / {days} kun.\n\nTo‘lov Telegram Stars orqali amalga oshiriladi.",
@@ -394,9 +394,9 @@ TEXTS.update({
 TEXTS.update({
     "settings_title": {"uz": "⚙️ <b>Sozlamalar</b>", "ru": "⚙️ <b>Настройки</b>", "en": "⚙️ <b>Settings</b>"},
     "settings_body": {
-        "uz": "Til: {language}\n\n/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
-        "ru": "Язык: {language}\n\n/lang — изменить язык\n/show — снова показать анкету\n/stopchat — завершить чат\n/media_consent — настройки архива медиа\n/mydata — экспорт моих данных\n/cancel — отменить действие",
-        "en": "Language: {language}\n\n/lang — change language\n/show — make profile visible\n/stopchat — end chat\n/media_consent — media archive consent\n/mydata — export my data\n/cancel — cancel action",
+        "uz": "Til: {language}\nKerakli sozlamani quyidagi tugmalar orqali tanlang. Media arxivi faqat Google Drive ulangan va rozilik berilgan bo‘lsa ishlaydi.",
+        "ru": "Язык: {language}\nВыберите нужную настройку с помощью кнопок ниже. Медиаархив работает только после подключения Google Drive и получения согласия.",
+        "en": "Language: {language}\nChoose a setting using the buttons below. Media archiving works only after Google Drive is connected and consent is granted.",
     },
     "consent_saved": {"uz": "Rozilik saqlandi.", "ru": "Согласие сохранено.", "en": "Consent saved."},
     "language_invalid": {"uz": "Til tanlovi noto‘g‘ri.", "ru": "Неверный выбор языка.", "en": "Invalid language selection."},
@@ -430,9 +430,9 @@ TEXTS.update({
 
 TEXTS.update({
     "media_archive_off": {
-        "uz": "Google Drive media arxivi hozir sozlanmagan yoki o‘chiq.",
-        "ru": "Архив медиа Google Drive сейчас не настроен или выключен.",
-        "en": "Google Drive media archive is not configured or is disabled.",
+        "uz": "Google Drive media arxivi hali administrator tomonidan sozlanmagan yoki o‘chiq. Hozircha fayllaringiz Drive’ga arxivlanmaydi. Ulangandan keyin bu sahifada rozilik berishingiz yoki rad etishingiz mumkin.",
+        "ru": "Медиаархив Google Drive ещё не настроен администратором или отключён. Пока ваши файлы не архивируются на Drive. После подключения вы сможете дать или отозвать согласие на этой странице.",
+        "en": "The Google Drive media archive has not been configured by the administrator or is disabled. Your files are not being archived to Drive yet. After setup, you can grant or withdraw consent on this page.",
     },
     "consent_saved": {
         "uz": "Rozilik saqlandi.",

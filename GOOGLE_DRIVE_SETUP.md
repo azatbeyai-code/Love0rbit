@@ -49,7 +49,7 @@ BOT_TOKEN va DB_PATH kabi mavjud sozlamalarni o‘chirib yubormang. Agar ADMIN_I
 
 ## 5. Ulanishni tekshirish
 
-Telegram’da botga admin akkauntingizdan /drive_status yuboring. Muvaffaqiyatli bo‘lsa:
+Telegram’da botning asosiy menyusidagi 🛠 Admin panel → ☁️ Google Drive holati bo‘limini oching. `/drive_status` buyrug‘i ham zaxira usul sifatida qoladi. Muvaffaqiyatli bo‘lsa:
 - OAuth sozlamalari to‘liq deb ko‘rsatiladi.
 - Google Drive API bilan aloqa muvaffaqiyatli deb chiqadi.
 - LoveOrbit asosiy papkasi yaratiladi yoki topiladi.
@@ -58,7 +58,7 @@ Keyin /admin menyusidan media arxivini, zaxira nusxalarini va boshqa boshqaruvla
 
 ## 6. Foydalanuvchi roziligi va fayl cheklovi
 
-Arxiv yoqilgach, foydalanuvchilardan media saqlash uchun alohida rozilik so‘raladi. Rozilik ixtiyoriy. Chatdagi media faqat ikkala suhbatdosh ham rozilik berganida arxivlanadi. Foydalanuvchi /media_consent orqali roziligini bekor qilishi mumkin.
+Arxiv yoqilgach, foydalanuvchilardan media saqlash uchun alohida rozilik so‘raladi. Rozilik ixtiyoriy. Chatdagi media faqat ikkala suhbatdosh ham rozilik berganida arxivlanadi. Foydalanuvchi bot menyusidagi ⚙️ Sozlamalar → 🗂 Media arxivi roziligi orqali rozilik berishi yoki uni bekor qilishi mumkin. `/media_consent` buyrug‘i ham zaxira usul sifatida qoladi. OAuth Client Secret va Refresh Token hech qachon foydalanuvchi roziligi oynasiga kiritilmaydi; ular faqat FadeHost Environment Variables’da saqlanadi.
 
 Telegram Cloud Bot API faylni yuklab olishni taxminan 20 MB bilan cheklaydi; LoveOrbit arxiv uchun xavfsizlik chegarasini 19 MiB qilib qo‘ygan. Kattaroq fayllar bot orqali suhbatdoshga uzatilishi mumkin, lekin Drive arxiviga yuklanmasligi mumkin.
 
