@@ -110,6 +110,11 @@ except sqlite3.OperationalError as exc:
 db.commit()
 
 
+db.execute("UPDATE users SET first_seen_at=COALESCE(first_seen_at,created_at)")
+db.execute("UPDATE users SET registered_at=COALESCE(registered_at,created_at) WHERE name IS NOT NULL")
+db.commit()
+
+
 def one(sql, args=()):
     return db.execute(sql, args).fetchone()
 
@@ -510,7 +515,7 @@ async def main():
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz yaratildi!", reply_markup=main_menu())
 
@@ -525,7 +530,7 @@ async def main():
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz tayyor! Endi tanishuvni boshlashingiz mumkin.", reply_markup=main_menu())
 
