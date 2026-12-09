@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import json
 import logging
 import os
@@ -15,7 +17,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
-    InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
+    InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, BufferedInputFile
 )
 from dotenv import load_dotenv
 
@@ -48,7 +50,7 @@ CREATE TABLE IF NOT EXISTS users (
  banned INTEGER NOT NULL DEFAULT 0,
  banned_reason TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
- premium_until TEXT, last_seen TEXT,
+ premium_until TEXT, boost_until TEXT, last_seen TEXT,
  first_seen_at TEXT, registered_at TEXT,
  language_selected INTEGER NOT NULL DEFAULT 0
 );
@@ -94,6 +96,7 @@ for column, definition in (
     ("language", "TEXT NOT NULL DEFAULT 'uz'"),
     ("consent_at", "TEXT"),
     ("premium_until", "TEXT"),
+    ("boost_until", "TEXT"),
     ("last_seen", "TEXT"),
     ("first_seen_at", "TEXT"),
     ("registered_at", "TEXT"),
@@ -336,10 +339,10 @@ async def show_next(message: Message, user_id: int):
       AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
       AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
-      ORDER BY RANDOM() LIMIT 1
+      ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
           me["looking_for"], me["looking_for"], me["gender"], me["gender"],
-          user_id, user_id, user_id, user_id))
+          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat()))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
         return
@@ -721,13 +724,34 @@ async def main():
         status = "Faol" if is_premium(uid) else "Faol emas"
         await message.answer(
             f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\n\n"
-            f"Imkoniyatlar: kunlik Like cheklovisiz, profil ustuvorligi keyingi yangilanishda.\n"
+            f"Imkoniyatlar: kunlik Like cheklovisiz va profilni 24 soatga yuqoriga ko‘tarish.\n"
             f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
             "To‘lov Telegram Stars orqali amalga oshiriladi.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=f"⭐ {PREMIUM_PRICE_STARS} Stars — xarid qilish", callback_data="premium:buy")
-            ]])
+            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")]])
         )
+
+    @dp.callback_query(F.data == "premium:boost")
+    async def premium_boost(call: CallbackQuery):
+        uid = call.from_user.id
+        if not is_premium(uid):
+            await call.answer("Bu imkoniyat Premium obunachilar uchun.", show_alert=True)
+            return
+        now = datetime.now(timezone.utc)
+        current = one("SELECT boost_until FROM users WHERE id=?", (uid,))
+        base = now
+        if current and current["boost_until"]:
+            try:
+                previous = datetime.fromisoformat(current["boost_until"])
+                if previous > base:
+                    base = previous
+            except ValueError:
+                pass
+        expiry = (base + timedelta(hours=24)).isoformat()
+        run("UPDATE users SET boost_until=? WHERE id=?", (expiry, uid))
+        await call.answer("Profilingiz 24 soatga yuqoriga ko‘tarildi!", show_alert=True)
+        await call.message.answer(f"🚀 Profilingiz qidiruvda ustuvor ko‘rsatiladi. Amal qilish muddati: {expiry}")
 
     @dp.callback_query(F.data == "premium:buy")
     async def premium_buy(call: CallbackQuery):
@@ -1058,6 +1082,7 @@ async def main():
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
+                [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
             ])
         )
 
@@ -1070,6 +1095,15 @@ async def main():
         if action == "broadcast":
             await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
             await state.set_state(AdminBroadcast.message)
+        elif action == "export":
+            rows = all_rows("SELECT id,name,age,gender,looking_for,city,bio,active,banned,first_seen_at,registered_at,premium_until,boost_until FROM users ORDER BY first_seen_at")
+            output = io.StringIO(newline="")
+            writer = csv.writer(output)
+            writer.writerow(["telegram_id", "name", "age", "gender", "looking_for", "city", "bio", "active", "banned", "first_seen_at", "registered_at", "premium_until", "boost_until"])
+            for row in rows:
+                writer.writerow([row[key] for key in ("id", "name", "age", "gender", "looking_for", "city", "bio", "active", "banned", "first_seen_at", "registered_at", "premium_until", "boost_until")])
+            document = BufferedInputFile(output.getvalue().encode("utf-8-sig"), filename="loveorbit_users.csv")
+            await call.message.answer_document(document, caption=f"📥 Foydalanuvchilar eksporti: {len(rows)} ta yozuv")
         elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
