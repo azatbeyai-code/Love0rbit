@@ -1148,7 +1148,7 @@ async def main():
         lang = get_language(message.from_user.id)
         lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
         support = f"\nSupport: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
-        await message.answer(tr(lang, "settings_title") + "\\n" + tr(lang, "settings_body", language=lang_label) + support)
+        await message.answer(tr(lang, "settings_title") + "\n" + tr(lang, "settings_body", language=lang_label) + support)
 
     @dp.callback_query(F.data.startswith("like:"))
     async def like(call: CallbackQuery):
