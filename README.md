@@ -14,6 +14,7 @@ An 18+ Telegram dating bot built with Python, aiogram 3 and SQLite.
 - Telegram Stars Premium checkout and payment receipt processing
 - Admin statistics, report review, account restrictions and broadcast
 - SQLite-backed FSM state so in-progress flows survive process restarts
+- Optional consent-based private Google Drive archive for profile/chat media, with per-user folders and admin deletion controls
 - HTML escaping for profile text and generic user-facing error handling
 
 ## Environment
@@ -23,6 +24,10 @@ Required:
 - `ADMIN_IDS`: comma-separated numeric Telegram user IDs allowed to use /admin
 
 Optional:
+- `MEDIA_ARCHIVE_ENABLED`: set to `true` only after Google OAuth credentials are configured
+- `MAX_ARCHIVE_MEDIA_BYTES`: maximum media archive size in bytes (default about 19 MiB; Telegram cloud Bot API download limit applies)
+- `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`: OAuth credentials for your own Google account
+- `GOOGLE_DRIVE_ROOT_FOLDER_ID`: optional existing private Drive folder ID; if empty, the bot creates a `LoveOrbit` folder
 - `DB_PATH`: SQLite file path (default `loveorbit.sqlite3`)
 - `PREMIUM_PRICE_STARS`: Telegram Stars price (default 100)
 - `PREMIUM_DAYS`: Premium duration (default 30)
@@ -46,6 +51,12 @@ FadeHost start command: `python main.py`.
 4. Set a support username and verify that an admin can receive bot messages.
 5. Test Telegram Stars checkout with a real test purchase before advertising Premium.
 6. Check FadeHost logs, memory/disk usage and Telegram polling after deployment.
+
+## Private Google Drive media archive
+
+The archive is optional and disabled by default. To enable it, create a Google Cloud project, enable the Google Drive API, create an OAuth client for a user account, and obtain an offline refresh token with the `drive.file` scope. Put the client ID, client secret, refresh token, and `MEDIA_ARCHIVE_ENABLED=true` into FadeHost environment variables only; never commit them to GitHub. A user OAuth token stores the files in the authorized Google account's Drive quota. Do not use a service account if you expect files to belong to your personal My Drive.
+
+When enabled, users are asked separately whether they agree to media archiving. Chat media is archived only when both chat participants have opted in. Files are private and no public Drive permissions are created. Files are uploaded from memory rather than saved to the FadeHost filesystem. The admin can inspect/delete archived files from `/admin`; `/drive_status` reports configuration status. Account deletion attempts to remove archived files; failed deletions are marked for admin retry. Keep in mind that Telegram itself still processes messages and media sent through the bot.
 
 ## Important limitations
 
