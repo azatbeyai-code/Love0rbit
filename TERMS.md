@@ -17,7 +17,7 @@ Profil surati va tavsifingiz boshqa foydalanuvchilarga ko‘rinishi mumkin. Joyl
 
 ## 3. Xabarlar va xavfsizlik
 
-Chat faqat o‘zaro matchdan keyin ochiladi. Xabarlar bot orqali yetkaziladi; xizmat end-to-end shifrlangan messenjer emas. Shubhali foydalanuvchini bloklang yoki shikoyat qiling. Moderatorlar shikoyatlarni ko‘rib chiqishi, profilni yashirishi yoki akkauntni cheklashi mumkin.
+Chat faqat o‘zaro matchdan keyin ochiladi. Xabarlar bot orqali yetkaziladi; xizmat end-to-end shifrlangan messenjer emas. Shubhali foydalanuvchini bloklang yoki shikoyat qiling. Yangi va tahrirlangan profillar boshqa foydalanuvchilarga ko‘rsatilishidan oldin moderator tomonidan qo‘lda tasdiqlanadi. Moderatorlar shikoyatlarni ko‘rib chiqishi, profilni yashirishi yoki akkauntni cheklashi mumkin.
 
 Onlayn tanishuvdan tashqari uchrashuvlar foydalanuvchining o‘z mas’uliyatida. Pul yubormang, parol yoki bank ma’lumotlarini bermang, shaxsiy uchrashuvda ehtiyot choralariga rioya qiling.
 
