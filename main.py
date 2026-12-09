@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS users (
  banned_reason TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
  premium_until TEXT, last_seen TEXT,
- first_seen_at TEXT, registered_at TEXT
+ first_seen_at TEXT, registered_at TEXT,
+ language_selected INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -96,6 +97,7 @@ for column, definition in (
     ("last_seen", "TEXT"),
     ("first_seen_at", "TEXT"),
     ("registered_at", "TEXT"),
+    ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -112,6 +114,7 @@ db.commit()
 
 db.execute("UPDATE users SET first_seen_at=COALESCE(first_seen_at,created_at)")
 db.execute("UPDATE users SET registered_at=COALESCE(registered_at,created_at) WHERE name IS NOT NULL")
+db.execute("UPDATE users SET language_selected=1 WHERE consent_at IS NOT NULL OR name IS NOT NULL")
 db.commit()
 
 
@@ -370,6 +373,13 @@ async def main():
         if u and u["banned"]:
             await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
             return
+        if u and not u["language_selected"]:
+            await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+            ]))
+            return
         if u and not u["consent_at"]:
             lang = get_language(message.from_user.id)
             prompts = {"uz":"Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", "ru":"Примите условия использования и политику конфиденциальности.", "en":"Please accept the terms of use and privacy policy to continue."}
@@ -418,7 +428,7 @@ async def main():
         uid = call.from_user.id
         now = datetime.now(timezone.utc).isoformat()
         run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET language=excluded.language", (uid, now, lang))
+            "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
         prompts = {
             "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
             "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
