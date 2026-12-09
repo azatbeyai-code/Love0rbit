@@ -302,9 +302,12 @@ async def show_next(message: Message, user_id: int):
     if me["banned"]:
         await message.answer("Hisobingiz moderator tomonidan cheklangan.")
         return
+    if not me["consent_at"]:
+        await message.answer("Davom etish uchun /start orqali qoidalarga rozilik bering.")
+        return
     candidate = one("""
       SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.age >= 18
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
       AND u.age BETWEEN ? AND ?
       AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
@@ -326,7 +329,7 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 AND u.banned=0 ORDER BY u.name
+      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name
     """, (user_id, user_id))
     if not rows:
         await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
@@ -530,7 +533,7 @@ async def main():
         rows = all_rows("""
             SELECT u.* FROM users u
             JOIN likes l ON l.liker=u.id AND l.liked=?
-            WHERE u.active=1 AND u.banned=0
+            WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
             ORDER BY l.created_at DESC LIMIT 30
@@ -726,7 +729,7 @@ async def main():
     async def like(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
-        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND age>=18", (target,)):
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL AND age>=18", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
         if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (uid,)):
@@ -759,7 +762,7 @@ async def main():
     @dp.callback_query(F.data.startswith("skip:"))
     async def skip(call: CallbackQuery):
         target = int(call.data.split(":")[1])
-        if target == call.from_user.id or not one("SELECT 1 FROM users WHERE id=? AND active=1", (target,)):
+        if target == call.from_user.id or not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
         run("INSERT OR IGNORE INTO skips(skipper,skipped) VALUES(?,?)", (call.from_user.id, target))
@@ -782,7 +785,7 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 AND u.banned=0 ORDER BY u.name""", (uid, uid))
+          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name""", (uid, uid))
         if not rows:
             await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
             return
@@ -1089,7 +1092,8 @@ async def main():
 
     @dp.errors()
     async def global_error_handler(event):
-        logging.exception("Unhandled update error", exc_info=event.exception)
+        exc = event.exception
+        logging.error("Unhandled update error", exc_info=(type(exc), exc, exc.__traceback__))
         update = event.update
         message = getattr(update, "message", None) or getattr(update, "callback_query", None)
         if message:
