@@ -1603,10 +1603,21 @@ async def main():
         if message.from_user.id not in ADMIN_IDS:
             await message.answer("Bu buyruq faqat administrator uchun.")
             return
+        connection_status = "OAuth sozlamalari yetishmaydi"
+        root_status = "—"
+        if drive_archive.configured:
+            try:
+                root_status = await drive_archive.ensure_root_folder()
+                connection_status = "Google Drive API bilan aloqa muvaffaqiyatli"
+            except Exception as exc:
+                logging.exception("Drive status check failed")
+                connection_status = "Ulanishda xatolik: " + str(exc)[:300]
         await message.answer(
-            f"Google Drive arxivi: {'yoqilgan' if MEDIA_ARCHIVE_ACTIVE else 'o‘chiq'}\n"
+            f"Google Drive media arxivi: {'yoqilgan' if MEDIA_ARCHIVE_ACTIVE else 'o‘chiq'}\n"
             f"OAuth sozlamalari: {'to‘liq' if drive_archive.configured else 'yetishmaydi'}\n"
-            f"Arxiv hajmi limiti: {MAX_ARCHIVE_MEDIA_BYTES // (1024 * 1024)} MB\n"
+            f"Drive ulanishi: {escape(connection_status)}\n"
+            f"LoveOrbit papkasi ID: <code>{escape(root_status)}</code>\n"
+            f"Media hajmi limiti: {MAX_ARCHIVE_MEDIA_BYTES // (1024 * 1024)} MB\n"
             "Fayllar ommaviy ulashilmaydi; Drive papkasi shaxsiy qoladi."
         )
 
