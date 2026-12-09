@@ -1084,6 +1084,9 @@ async def main():
     async def premium_payment_success(message: Message):
         payment = message.successful_payment
         uid = message.from_user.id
+        if one("SELECT id FROM payments WHERE telegram_charge_id=?", (payment.telegram_payment_charge_id,)):
+            await message.answer("Bu to‘lov avval qayta ishlangan.")
+            return
         if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
             logging.warning("Unexpected payment payload for user %s", uid)
             await message.answer(tr(get_language(uid), "payment_review"))
@@ -1693,6 +1696,7 @@ async def main():
                 [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
                 [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
                 [InlineKeyboardButton(text="♻️ Bazani tiklash", callback_data="admin:restore")],
+                [InlineKeyboardButton(text="👑 Premium boshqaruvi", callback_data="admin:premium")],
             ])
         )
 
@@ -1713,6 +1717,48 @@ async def main():
                 "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
                 "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
             )
+        elif action == "premium":
+            rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL ORDER BY premium_until DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Premium obunachilar topilmadi.")
+            for row in rows:
+                await call.message.answer(
+                    f"👑 {escape(str(row['name'] or 'Noma’lum'))} · <code>{row['id']}</code>\n"
+                    f"Amal qilish muddati: <code>{escape(str(row['premium_until']))}</code>",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="➕ Muddatni uzaytirish", callback_data=f"admin:premium_extend:{row['id']}"),
+                        InlineKeyboardButton(text="➖ Premiumni bekor qilish", callback_data=f"admin:premium_revoke:{row['id']}"),
+                    ]])
+                )
+        elif action.startswith("premium_extend:"):
+            target = int(action.split(":", 1)[1])
+            existing = one("SELECT premium_until FROM users WHERE id=?", (target,))
+            if not existing:
+                await call.answer("Foydalanuvchi topilmadi.", show_alert=True)
+                return
+            base = datetime.now(timezone.utc)
+            if existing["premium_until"]:
+                try:
+                    old_expiry = datetime.fromisoformat(existing["premium_until"])
+                    if old_expiry > base:
+                        base = old_expiry
+                except ValueError:
+                    pass
+            expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+            run("UPDATE users SET premium_until=? WHERE id=?", (expiry, target))
+            await call.message.answer(f"Premium {target} uchun {PREMIUM_DAYS} kunga uzaytirildi.")
+            try:
+                await bot.send_message(target, tr(get_language(target), "payment_success", expiry=expiry))
+            except Exception:
+                pass
+        elif action.startswith("premium_revoke:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET premium_until=NULL,incognito=0,boost_until=NULL WHERE id=?", (target,))
+            await call.message.answer(f"Premium {target} uchun bekor qilindi.")
+            try:
+                await bot.send_message(target, "Premium obunangiz administrator tomonidan bekor qilindi.")
+            except Exception:
+                pass
         elif action == "support":
             rows = all_rows("SELECT id,user_id,username,display_name,message,created_at FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 20")
             if not rows:
@@ -1985,6 +2031,49 @@ async def main():
             await call.message.answer(f"Tiklash yakunlanmadi: {escape(str(exc)[:300])}")
         finally:
             source.close()
+
+    @dp.message(Command("premium_grant"))
+    async def premium_grant_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        parts = (message.text or "").split()
+        if len(parts) not in (2, 3) or not parts[1].isdigit() or (len(parts) == 3 and not parts[2].isdigit()):
+            await message.answer("Foydalanish: /premium_grant USER_ID [KUN]")
+            return
+        target = int(parts[1])
+        days = int(parts[2]) if len(parts) == 3 else PREMIUM_DAYS
+        if not 1 <= days <= 365 or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await message.answer("Foydalanuvchi topilmadi yoki kunlar soni 1–365 oralig‘ida emas.")
+            return
+        existing = one("SELECT premium_until FROM users WHERE id=?", (target,))
+        base = datetime.now(timezone.utc)
+        if existing["premium_until"]:
+            try:
+                old_expiry = datetime.fromisoformat(existing["premium_until"])
+                if old_expiry > base:
+                    base = old_expiry
+            except ValueError:
+                pass
+        expiry = (base + timedelta(days=days)).isoformat()
+        run("UPDATE users SET premium_until=? WHERE id=?", (expiry, target))
+        await message.answer(f"Premium {target} uchun {days} kunga faollashtirildi. {expiry}")
+
+    @dp.message(Command("premium_revoke"))
+    async def premium_revoke_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            await message.answer("Foydalanish: /premium_revoke USER_ID")
+            return
+        target = int(parts[1])
+        if not one("SELECT id FROM users WHERE id=?", (target,)):
+            await message.answer("Foydalanuvchi topilmadi.")
+            return
+        run("UPDATE users SET premium_until=NULL,incognito=0,boost_until=NULL WHERE id=?", (target,))
+        await message.answer(f"Premium {target} uchun bekor qilindi.")
 
     @dp.message(Command("backup"))
     async def backup_command(message: Message):
