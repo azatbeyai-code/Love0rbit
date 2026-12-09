@@ -70,8 +70,10 @@ def run(sql, args=()):
 def main_menu():
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🔎 Odamlarni ko‘rish"), KeyboardButton(text="❤️ Matchlar")],
-            [KeyboardButton(text="👤 Anketam"), KeyboardButton(text="💬 Suhbatlar")],
+            [KeyboardButton(text="🔎 Anketalarni ko‘rish"), KeyboardButton(text="💞 Mosliklar")],
+            [KeyboardButton(text="❤️ Menga yoqqanlar"), KeyboardButton(text="💬 Xabarlar")],
+            [KeyboardButton(text="👤 Mening profilim"), KeyboardButton(text="🎯 Qidiruv filtri")],
+            [KeyboardButton(text="👑 Premium"), KeyboardButton(text="⚙️ Sozlamalar")],
             [KeyboardButton(text="🙈 Profilni yashirish"), KeyboardButton(text="🗑 Profilni o‘chirish")],
             [KeyboardButton(text="ℹ️ Yordam")]
         ], resize_keyboard=True
@@ -278,20 +280,99 @@ async def main():
     async def reg_photo_invalid(message: Message):
         await message.answer("Iltimos, surat yuboring yoki /skip yozing.")
 
-    @dp.message(F.text == "🔎 Odamlarni ko‘rish")
+    @dp.message(F.text.in_({"🔎 Odamlarni ko‘rish", "🔎 Anketalarni ko‘rish"}))
     async def browse(message: Message):
         await show_next(message, message.from_user.id)
 
-    @dp.message(F.text == "❤️ Matchlar")
+    @dp.message(F.text.in_({"❤️ Matchlar", "💞 Mosliklar"}))
     async def matches(message: Message):
         await show_matches(message, message.from_user.id)
+
+
+    @dp.message(F.text == "❤️ Menga yoqqanlar")
+    async def incoming_likes(message: Message):
+        uid = message.from_user.id
+        rows = all_rows("""
+            SELECT u.* FROM users u
+            JOIN likes l ON l.liker=u.id AND l.liked=?
+            WHERE u.active=1
+              AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
+                  (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
+            ORDER BY l.created_at DESC LIMIT 30
+        """, (uid, uid, uid))
+        if not rows:
+            await message.answer("Hozircha sizga Like yuborganlar yo‘q. ❤️")
+            return
+        buttons = [[InlineKeyboardButton(
+            text=f"❤️ {u['name']} · {u['age']}", callback_data=f"incoming:{u['id']}"
+        )] for u in rows]
+        await message.answer(
+            "❤️ <b>Sizga Like yuborganlar</b>\nProfilni ochish uchun tanlang:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+        )
+
+    @dp.callback_query(F.data.startswith("incoming:"))
+    async def open_incoming_like(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        uid = call.from_user.id
+        if not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid)):
+            await call.answer("Bu Like endi mavjud emas.", show_alert=True)
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
+            await call.answer("Bu profilga kirish cheklangan.", show_alert=True)
+            return
+        u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
+        if not u:
+            await call.answer("Profil mavjud emas.", show_alert=True)
+            return
+        await send_profile(call.message, u)
+        await call.answer()
+
+    @dp.message(F.text == "🎯 Qidiruv filtri")
+    async def search_filters(message: Message):
+        u = one("SELECT city,looking_for FROM users WHERE id=?", (message.from_user.id,))
+        if not u:
+            await message.answer("Avval /start orqali anketangizni yarating.")
+            return
+        preference = "Farqi yo‘q" if u["looking_for"] == "all" else u["looking_for"]
+        await message.answer(
+            "🎯 <b>Joriy qidiruv sozlamalari</b>\n"
+            f"Shahar: {u['city']}\n"
+            f"Kimni qidirish: {preference}\n\n"
+            "Bu versiyada shahar va yosh oralig‘ini tahrirlash hali yoqilmagan."
+        )
+
+    @dp.message(F.text == "👑 Premium")
+    async def premium_info(message: Message):
+        await message.answer(
+            "👑 <b>Love0rbit Premium</b>\n\n"
+            "Rejalashtirilgan imkoniyatlar: ko‘proq Like, kengaytirilgan filtrlar, "
+            "profilni ko‘tarish va yashirin rejim.\n\n"
+            "⚠️ Premium to‘lovlari hali ulanmagan. Hozircha hech qanday to‘lov qilmang."
+        )
+
+    @dp.message(F.text == "⚙️ Sozlamalar")
+    async def settings_info(message: Message):
+        await message.answer(
+            "⚙️ <b>Maxfiylik va sozlamalar</b>\n\n"
+            "Profilni yashirish: «🙈 Profilni yashirish» tugmasi.\n"
+            "Profilni qayta yoqish: /show\n"
+            "Profilni butunlay o‘chirish: «🗑 Profilni o‘chirish».\n"
+            "Til tanlash va onlayn holatni yashirish sozlamalari keyingi bosqichda qo‘shiladi."
+        )
 
     @dp.callback_query(F.data.startswith("like:"))
     async def like(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
-        if not one("SELECT id FROM users WHERE id=? AND active=1", (target,)):
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND age>=18", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
+            return
+        if not one("SELECT id FROM users WHERE id=? AND active=1", (uid,)):
+            await call.answer("Avval profilingizni faollashtiring.", show_alert=True)
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
+            await call.answer("Bu profil bilan aloqa cheklangan.", show_alert=True)
             return
         run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
             (uid, target, datetime.now(timezone.utc).isoformat()))
@@ -308,6 +389,9 @@ async def main():
     @dp.callback_query(F.data.startswith("skip:"))
     async def skip(call: CallbackQuery):
         target = int(call.data.split(":")[1])
+        if target == call.from_user.id or not one("SELECT 1 FROM users WHERE id=? AND active=1", (target,)):
+            await call.answer("Bu anketa mavjud emas.", show_alert=True)
+            return
         run("INSERT OR IGNORE INTO skips(skipper,skipped) VALUES(?,?)", (call.from_user.id, target))
         await call.answer("O‘tkazildi")
         await show_next(call.message, call.from_user.id)
@@ -322,7 +406,7 @@ async def main():
         await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
         await call.answer()
 
-    @dp.message(F.text == "💬 Suhbatlar")
+    @dp.message(F.text.in_({"💬 Suhbatlar", "💬 Xabarlar"}))
     async def chats(message: Message, state: FSMContext):
         uid = message.from_user.id
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
@@ -404,7 +488,7 @@ async def main():
         await state.clear()
         await message.answer("Shikoyatingiz moderatorlarga yuborildi. Rahmat.")
 
-    @dp.message(F.text == "👤 Anketam")
+    @dp.message(F.text.in_({"👤 Anketam", "👤 Mening profilim"}))
     async def my_profile(message: Message, state: FSMContext):
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if not u:
