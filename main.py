@@ -601,7 +601,7 @@ def find_next_candidate(user_id: int):
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["looking_for"], me["looking_for"], now, me["gender"], me["gender"],
+          me["gender"], me["gender"], now, me["looking_for"], me["looking_for"],
           user_id, user_id, user_id, user_id, now))
 
 
