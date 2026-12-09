@@ -190,15 +190,36 @@ def is_premium(user_id: int) -> bool:
         return False
 
 
-def main_menu():
+MENU_TEXTS = {
+    "browse": ["🔎 Anketalarni ko‘rish", "🔎 Смотреть анкеты", "🔎 Browse profiles"],
+    "matches": ["💞 Mosliklar", "💞 Совпадения", "💞 Matches"],
+    "likes": ["❤️ Menga yoqqanlar", "❤️ Кому я понравился", "❤️ Likes received"],
+    "chats": ["💬 Xabarlar", "💬 Сообщения", "💬 Chats"],
+    "profile": ["👤 Mening profilim", "👤 Моя анкета", "👤 My profile"],
+    "filters": ["🎯 Qidiruv filtri", "🎯 Фильтры поиска", "🎯 Search filters"],
+    "premium": ["👑 Premium", "👑 Премиум", "👑 Premium"],
+    "settings": ["⚙️ Sozlamalar", "⚙️ Настройки", "⚙️ Settings"],
+    "hide": ["🙈 Profilni yashirish", "🙈 Скрыть анкету", "🙈 Hide profile"],
+    "delete": ["🗑 Profilni o‘chirish", "🗑 Удалить анкету", "🗑 Delete profile"],
+    "help": ["ℹ️ Yordam", "ℹ️ Помощь", "ℹ️ Help"],
+}
+
+
+def get_language(user_id: int) -> str:
+    row = one("SELECT language FROM users WHERE id=?", (user_id,))
+    return row["language"] if row and row["language"] in {"uz", "ru", "en"} else "uz"
+
+
+def main_menu(lang="uz"):
+    idx = {"uz": 0, "ru": 1, "en": 2}.get(lang, 0)
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🔎 Anketalarni ko‘rish"), KeyboardButton(text="💞 Mosliklar")],
-            [KeyboardButton(text="❤️ Menga yoqqanlar"), KeyboardButton(text="💬 Xabarlar")],
-            [KeyboardButton(text="👤 Mening profilim"), KeyboardButton(text="🎯 Qidiruv filtri")],
-            [KeyboardButton(text="👑 Premium"), KeyboardButton(text="⚙️ Sozlamalar")],
-            [KeyboardButton(text="🙈 Profilni yashirish"), KeyboardButton(text="🗑 Profilni o‘chirish")],
-            [KeyboardButton(text="ℹ️ Yordam")]
+            [KeyboardButton(text=MENU_TEXTS["browse"][idx]), KeyboardButton(text=MENU_TEXTS["matches"][idx])],
+            [KeyboardButton(text=MENU_TEXTS["likes"][idx]), KeyboardButton(text=MENU_TEXTS["chats"][idx])],
+            [KeyboardButton(text=MENU_TEXTS["profile"][idx]), KeyboardButton(text=MENU_TEXTS["filters"][idx])],
+            [KeyboardButton(text=MENU_TEXTS["premium"][idx]), KeyboardButton(text=MENU_TEXTS["settings"][idx])],
+            [KeyboardButton(text=MENU_TEXTS["hide"][idx]), KeyboardButton(text=MENU_TEXTS["delete"][idx])],
+            [KeyboardButton(text=MENU_TEXTS["help"][idx])]
         ], resize_keyboard=True
     )
 
@@ -332,7 +353,9 @@ async def main():
             return
         if u:
             run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
-            await message.answer("💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", reply_markup=main_menu())
+            lang = get_language(message.from_user.id)
+            greetings = {"uz":"💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", "ru":"💞 Love0rbit — здесь начинаются новые знакомства!", "en":"💞 Love0rbit — new connections start here!"}
+            await message.answer(greetings[lang], reply_markup=main_menu(lang))
         else:
             await message.answer("💞 Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="✅ Roziman va davom etaman", callback_data="consent:accept")
@@ -347,6 +370,25 @@ async def main():
             await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu())
         else:
             await start_registration(call.message, state)
+
+    @dp.message(Command("lang"))
+    async def language_menu(message: Message):
+        await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+            [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+        ]))
+
+    @dp.callback_query(F.data.startswith("language:"))
+    async def language_set(call: CallbackQuery):
+        lang = call.data.split(":", 1)[1]
+        if lang not in {"uz", "ru", "en"}:
+            await call.answer("Invalid language", show_alert=True)
+            return
+        run("UPDATE users SET language=? WHERE id=?", (lang, call.from_user.id))
+        messages = {"uz":"Til o‘zgartirildi.", "ru":"Язык изменён.", "en":"Language updated."}
+        await call.answer(messages[lang])
+        await call.message.answer(messages[lang], reply_markup=main_menu(lang))
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -448,16 +490,16 @@ async def main():
     async def reg_photo_invalid(message: Message):
         await message.answer("Iltimos, surat yuboring yoki /skip yozing.")
 
-    @dp.message(F.text.in_({"🔎 Odamlarni ko‘rish", "🔎 Anketalarni ko‘rish"}))
+    @dp.message(F.text.in_(MENU_TEXTS["browse"]))
     async def browse(message: Message):
         await show_next(message, message.from_user.id)
 
-    @dp.message(F.text.in_({"❤️ Matchlar", "💞 Mosliklar"}))
+    @dp.message(F.text.in_(MENU_TEXTS["matches"]))
     async def matches(message: Message):
         await show_matches(message, message.from_user.id)
 
 
-    @dp.message(F.text == "❤️ Menga yoqqanlar")
+    @dp.message(F.text.in_(MENU_TEXTS["likes"]))
     async def incoming_likes(message: Message):
         uid = message.from_user.id
         rows = all_rows("""
@@ -496,7 +538,7 @@ async def main():
         await send_profile(call.message, u)
         await call.answer()
 
-    @dp.message(F.text == "🎯 Qidiruv filtri")
+    @dp.message(F.text.in_(MENU_TEXTS["filters"]))
     async def search_filters(message: Message):
         u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (message.from_user.id,))
         if not u:
@@ -578,23 +620,48 @@ async def main():
         await call.message.answer("♻️ Qidiruv filtrlari tozalandi.")
         await call.answer("Saqlandi")
 
-    @dp.message(F.text == "👑 Premium")
+    @dp.message(F.text.in_(MENU_TEXTS["premium"]))
     async def premium_info(message: Message):
+        uid = message.from_user.id
+        if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
+            await message.answer("Avval /start orqali ro‘yxatdan o‘ting.")
+            return
+        expiry = one("SELECT premium_until FROM users WHERE id=?", (uid,))["premium_until"]
+        status = "Faol" if is_premium(uid) else "Faol emas"
         await message.answer(
-            "👑 <b>Love0rbit Premium</b>\n\n"
-            "Rejalashtirilgan imkoniyatlar: ko‘proq Like, kengaytirilgan filtrlar, "
-            "profilni ko‘tarish va yashirin rejim.\n\n"
-            "⚠️ Premium to‘lovlari hali ulanmagan. Hozircha hech qanday to‘lov qilmang."
+            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\n\n"
+            f"Imkoniyatlar: kunlik Like cheklovisiz, profil ustuvorligi keyingi yangilanishda.\n"
+            f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
+            "To‘lov Telegram Stars orqali amalga oshiriladi.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=f"⭐ {PREMIUM_PRICE_STARS} Stars — xarid qilish", callback_data="premium:buy")
+            ]])
         )
 
-    @dp.message(F.text == "⚙️ Sozlamalar")
+    @dp.callback_query(F.data == "premium:buy")
+    async def premium_buy(call: CallbackQuery):
+        uid = call.from_user.id
+        if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
+            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            return
+        payload = f"loveorbit-premium:{uid}:{int(datetime.now(timezone.utc).timestamp())}"
+        await bot.send_invoice(
+            chat_id=uid, title="Love0rbit Premium", description=f"{PREMIUM_DAYS} kun Premium obunasi",
+            payload=payload, provider_token="", currency="XTR",
+            prices=[LabeledPrice(label=f"Premium {PREMIUM_DAYS} kun", amount=PREMIUM_PRICE_STARS)]
+        )
+        await call.answer()
+
+    @dp.message(F.text.in_(MENU_TEXTS["settings"]))
     async def settings_info(message: Message):
+        lang = get_language(message.from_user.id)
+        lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
+        support = f"\nYordam: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
         await message.answer(
-            "⚙️ <b>Maxfiylik va sozlamalar</b>\n\n"
-            "Profilni yashirish: «🙈 Profilni yashirish» tugmasi.\n"
-            "Profilni qayta yoqish: /show\n"
-            "Profilni butunlay o‘chirish: «🗑 Profilni o‘chirish».\n"
-            "Til tanlash va onlayn holatni yashirish sozlamalari keyingi bosqichda qo‘shiladi."
+            f"⚙️ <b>Sozlamalar</b>\nTil: {lang_label}\n\n"
+            "/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n"
+            "/stopchat — suhbatni tugatish\n/cancel — amalni bekor qilish"
+            + support
         )
 
     @dp.callback_query(F.data.startswith("like:"))
@@ -651,7 +718,7 @@ async def main():
         await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
         await call.answer()
 
-    @dp.message(F.text.in_({"💬 Suhbatlar", "💬 Xabarlar"}))
+    @dp.message(F.text.in_(MENU_TEXTS["chats"]))
     async def chats(message: Message, state: FSMContext):
         uid = message.from_user.id
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
@@ -749,7 +816,7 @@ async def main():
         await state.clear()
         await message.answer("Shikoyatingiz moderatorlarga yuborildi. Rahmat.")
 
-    @dp.message(F.text.in_({"👤 Anketam", "👤 Mening profilim"}))
+    @dp.message(F.text.in_(MENU_TEXTS["profile"]))
     async def my_profile(message: Message, state: FSMContext):
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if not u:
@@ -845,7 +912,7 @@ async def main():
         await state.clear()
         await message.answer("✅ Tavsifingiz yangilandi.", reply_markup=main_menu())
 
-    @dp.message(F.text == "🙈 Profilni yashirish")
+    @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
         run("UPDATE users SET active=0 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz boshqalarga ko‘rinmaydi. Qayta faollashtirish uchun /show yozing.")
@@ -858,7 +925,7 @@ async def main():
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
 
-    @dp.message(F.text == "🗑 Profilni o‘chirish")
+    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
     async def delete_profile(message: Message):
         uid = message.from_user.id
         run("DELETE FROM users WHERE id=?", (uid,))
@@ -868,7 +935,7 @@ async def main():
         run("DELETE FROM reports WHERE reporter=? OR reported=?", (uid, uid))
         await message.answer("Profilingiz va unga bog‘liq ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
 
-    @dp.message(F.text == "ℹ️ Yordam")
+    @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
         await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
 
