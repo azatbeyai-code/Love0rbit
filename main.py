@@ -243,6 +243,10 @@ def create_database_snapshot() -> bytes:
     snapshot_db = sqlite3.connect(":memory:")
     try:
         db.backup(snapshot_db)
+        # Normalize snapshots copied from a WAL-mode live database before serialization.
+        # VACUUM rebuilds the in-memory snapshot as a standalone SQLite image that
+        # can be safely deserialized and validated during restore.
+        snapshot_db.execute("VACUUM")
         return snapshot_db.serialize()
     finally:
         snapshot_db.close()
