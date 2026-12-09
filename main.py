@@ -627,8 +627,10 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name
-    """, (user_id, user_id))
+      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
+      ORDER BY u.name
+    """, (user_id, user_id, user_id, user_id))
     if not rows:
         await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
         return
@@ -789,7 +791,7 @@ async def main():
             return
         if age < 18:
             await message.answer("Kechirasiz, Love0rbit faqat 18 yoshdan kattalar uchun.")
-            run("DELETE FROM users WHERE id=? AND name IS NULL", (message.from_user.id,))
+            run("UPDATE users SET banned=1,active=0,banned_reason='Under 18 age gate' WHERE id=?", (message.from_user.id,))
             await state.clear()
             return
         if age > 99:
@@ -1176,8 +1178,10 @@ async def main():
     @dp.callback_query(F.data.startswith("openmatch:"))
     async def open_match(call: CallbackQuery):
         target = int(call.data.split(":")[1])
-        u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
-        if not u or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0", (target,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (call.from_user.id, target, target, call.from_user.id))
+        if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
             await call.answer("Match topilmadi.", show_alert=True)
             return
         await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
@@ -1189,7 +1193,9 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name""", (uid, uid))
+          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
+          ORDER BY u.name""", (uid, uid, uid, uid))
         if not rows:
             await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
             return
@@ -1201,7 +1207,10 @@ async def main():
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
-        if not mutual:
+        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (uid, target, target, uid))
+        if not mutual or not target_user or blocked:
             await call.answer("Faqat o‘zaro match bilan yozishish mumkin.", show_alert=True)
             return
         await state.set_state(ChatFlow.chatting)
@@ -1255,6 +1264,9 @@ async def main():
     @dp.callback_query(F.data.startswith("block:"))
     async def block_user(call: CallbackQuery):
         target = int(call.data.split(":")[1])
+        if target == call.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await call.answer("Noto‘g‘ri profil.", show_alert=True)
+            return
         run("INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)", (call.from_user.id, target))
         run("DELETE FROM likes WHERE (liker=? AND liked=?) OR (liker=? AND liked=?)", (call.from_user.id,target,target,call.from_user.id))
         await call.answer("Foydalanuvchi bloklandi.", show_alert=True)
