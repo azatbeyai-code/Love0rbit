@@ -391,6 +391,30 @@ TEXTS.update({
     "premium_incognito_disabled": {"uz": "Profilingiz qidiruvda yana ko‘rinadi.", "ru": "Ваша анкета снова видна в поиске.", "en": "Your profile is visible in discovery again."},
 })
 
+TEXTS.update({
+    "settings_title": {"uz": "⚙️ <b>Sozlamalar</b>", "ru": "⚙️ <b>Настройки</b>", "en": "⚙️ <b>Settings</b>"},
+    "settings_body": {
+        "uz": "Til: {language}\n\n/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
+        "ru": "Язык: {language}\n\n/lang — изменить язык\n/show — снова показать анкету\n/stopchat — завершить чат\n/media_consent — настройки архива медиа\n/mydata — экспорт моих данных\n/cancel — отменить действие",
+        "en": "Language: {language}\n\n/lang — change language\n/show — make profile visible\n/stopchat — end chat\n/media_consent — media archive consent\n/mydata — export my data\n/cancel — cancel action",
+    },
+    "consent_saved": {"uz": "Rozilik saqlandi.", "ru": "Согласие сохранено.", "en": "Consent saved."},
+    "language_invalid": {"uz": "Til tanlovi noto‘g‘ri.", "ru": "Неверный выбор языка.", "en": "Invalid language selection."},
+    "like_invalid": {"uz": "Bu anketa mavjud emas.", "ru": "Эта анкета недоступна.", "en": "This profile is unavailable."},
+    "profile_inactive": {"uz": "Avval profilingizni faollashtiring.", "ru": "Сначала активируйте свою анкету.", "en": "Activate your profile first."},
+    "profile_blocked": {"uz": "Bu profil bilan aloqa cheklangan.", "ru": "Связь с этим профилем ограничена.", "en": "Contact with this profile is restricted."},
+    "like_rate_limit": {"uz": "Juda tez Like yuboryapsiz. Biroz kuting.", "ru": "Вы отправляете Like слишком часто. Подождите немного.", "en": "You are sending Likes too quickly. Please wait."},
+    "like_daily_limit": {"uz": "Kunlik 20 ta Like limiti tugadi. Premium orqali cheksiz Like oling.", "ru": "Дневной лимит в 20 Like исчерпан. Получите безлимитные Like с Premium.", "en": "Your daily limit of 20 Likes is used. Get unlimited Likes with Premium."},
+    "like_sent": {"uz": "Like yuborildi ❤️", "ru": "Like отправлен ❤️", "en": "Like sent ❤️"},
+    "like_match": {"uz": "🎉 <b>Bu o‘zaro match!</b> Endi Suhbatlar bo‘limidan yozishingiz mumkin.", "ru": "🎉 <b>Это взаимный match!</b> Теперь можно написать в разделе «Сообщения».", "en": "🎉 <b>It's a mutual match!</b> You can now message from the Chats section."},
+    "skip_done": {"uz": "O‘tkazildi", "ru": "Пропущено", "en": "Skipped"},
+    "block_done": {"uz": "Foydalanuvchi bloklandi.", "ru": "Пользователь заблокирован.", "en": "User blocked."},
+    "invoice_title": {"uz": "Love0rbit Premium", "ru": "Love0rbit Premium", "en": "Love0rbit Premium"},
+    "invoice_description": {"uz": "{days} kunlik Premium obunasi", "ru": "Подписка Premium на {days} дней", "en": "{days}-day Premium subscription"},
+    "invoice_label": {"uz": "Premium {days} kun", "ru": "Premium на {days} дней", "en": "Premium for {days} days"},
+    "payment_success": {"uz": "🎉 Premium faollashtirildi! Amal qilish muddati: {expiry}", "ru": "🎉 Premium активирован! Срок действия до: {expiry}", "en": "🎉 Premium activated! Expires: {expiry}"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
