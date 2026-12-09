@@ -879,13 +879,28 @@ async def main():
         now = datetime.now(timezone.utc).isoformat()
         run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
-        prompts = {
-            "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
-            "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
-            "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
-        }
         await call.answer()
-        await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+        existing = one("SELECT consent_at,name,media_consent_decided_at FROM users WHERE id=?", (uid,))
+        if existing and existing["consent_at"]:
+            if MEDIA_ARCHIVE_ACTIVE and existing["media_consent_decided_at"] is None:
+                await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
+            else:
+                notice = {"uz":"✅ Til muvaffaqiyatli o‘zgartirildi.","ru":"✅ Язык успешно изменён.","en":"✅ Language updated."}[lang]
+                await call.message.answer(notice, reply_markup=main_menu(lang, uid))
+        else:
+            prompts = {
+                "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
+                "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
+                "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
+            }
+            await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+
+    @dp.callback_query(F.data == "flow:cancel")
+    async def cancel_flow_button(call: CallbackQuery, state: FSMContext):
+        await state.clear()
+        lang = get_language(call.from_user.id)
+        await call.message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang, call.from_user.id))
+        await call.answer()
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -1558,7 +1573,12 @@ async def main():
         prompt_key, next_state = prompt_keys[field]
         await state.set_state(next_state)
         cancel_text = {"uz":"Bekor qilish","ru":"Отмена","en":"Cancel"}[lang]
-        await call.message.answer(tr(lang, prompt_key) + f"\n{cancel_text}: /cancel")
+        await call.message.answer(
+            tr(lang, prompt_key),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"✖️ Bekor qilish","ru":"✖️ Отмена","en":"✖️ Cancel"}[lang], callback_data="flow:cancel")
+            ]])
+        )
         await call.answer()
 
     @dp.message(ProfileEdit.name)
