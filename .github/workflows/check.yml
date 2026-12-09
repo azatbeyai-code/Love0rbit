@@ -19,4 +19,4 @@ jobs:
       - run: python -m py_compile main.py
       - name: Import and database smoke test
         run: |
-          BOT_TOKEN=123456:TEST_TOKEN DB_PATH=/tmp/loveorbit-ci.sqlite3 python -c "import main; cols={r['name'] for r in main.all_rows('PRAGMA table_info(users)')}; assert {'language','consent_at','premium_until','last_seen'} <= cols; assert main.allow_action(-999,'ci',1,60); assert not main.allow_action(-999,'ci',1,60); print('database, migrations and rate limits OK')"
+          BOT_TOKEN=123456:TEST_TOKEN DB_PATH=/tmp/loveorbit-ci.sqlite3 python -c "import main; cols={r['name'] for r in main.all_rows('PRAGMA table_info(users)')}; assert {'language','consent_at','premium_until','last_seen','first_seen_at','registered_at','language_selected'} <= cols; assert main.allow_action(-999,'ci',1,60); assert not main.allow_action(-999,'ci',1,60); print('database, migrations and rate limits OK')"

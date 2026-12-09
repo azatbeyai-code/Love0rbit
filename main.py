@@ -27,7 +27,7 @@ PREMIUM_DAYS = max(1, int(os.getenv("PREMIUM_DAYS", "30")))
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "")
 TERMS_URL = os.getenv("TERMS_URL", "")
-ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "5194191346").split(",") if x.strip().isdigit()}
+ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN is missing. Add it to the environment variables.")
@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS users (
  banned INTEGER NOT NULL DEFAULT 0,
  banned_reason TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
- premium_until TEXT, last_seen TEXT
+ premium_until TEXT, last_seen TEXT,
+ first_seen_at TEXT, registered_at TEXT,
+ language_selected INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -93,6 +95,9 @@ for column, definition in (
     ("consent_at", "TEXT"),
     ("premium_until", "TEXT"),
     ("last_seen", "TEXT"),
+    ("first_seen_at", "TEXT"),
+    ("registered_at", "TEXT"),
+    ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -104,6 +109,12 @@ try:
 except sqlite3.OperationalError as exc:
     if "duplicate column name" not in str(exc).lower():
         raise
+db.commit()
+
+
+db.execute("UPDATE users SET first_seen_at=COALESCE(first_seen_at,created_at)")
+db.execute("UPDATE users SET registered_at=COALESCE(registered_at,created_at) WHERE name IS NOT NULL")
+db.execute("UPDATE users SET language_selected=1 WHERE consent_at IS NOT NULL OR name IS NOT NULL")
 db.commit()
 
 
@@ -355,9 +366,19 @@ async def main():
 
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
+        now = datetime.now(timezone.utc).isoformat()
+        run("INSERT OR IGNORE INTO users(id,created_at,first_seen_at,last_seen) VALUES(?,?,?,?)",
+            (message.from_user.id, now, now, now))
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if u and u["banned"]:
             await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
+            return
+        if u and not u["language_selected"]:
+            await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+            ]))
             return
         if u and not u["consent_at"]:
             lang = get_language(message.from_user.id)
@@ -407,7 +428,7 @@ async def main():
         uid = call.from_user.id
         now = datetime.now(timezone.utc).isoformat()
         run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET language=excluded.language", (uid, now, lang))
+            "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
         prompts = {
             "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
             "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
@@ -497,14 +518,14 @@ async def main():
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz yaratildi!", reply_markup=main_menu())
 
@@ -512,14 +533,14 @@ async def main():
     async def reg_photo(message: Message, state: FSMContext):
         data = await state.get_data()
         photo_id = message.photo[-1].file_id
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
-             datetime.now(timezone.utc).isoformat()))
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz tayyor! Endi tanishuvni boshlashingiz mumkin.", reply_markup=main_menu())
 
@@ -1015,6 +1036,10 @@ async def main():
     async def help_message(message: Message):
         await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
 
+    @dp.message(Command("id"))
+    async def show_telegram_id(message: Message):
+        await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
+
     @dp.message(Command("admin"))
     async def admin(message: Message):
         if message.from_user.id not in ADMIN_IDS:
@@ -1032,6 +1057,7 @@ async def main():
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
+                [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
             ])
         )
 
@@ -1048,7 +1074,32 @@ async def main():
             total = one("SELECT COUNT(*) n FROM users")["n"]
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
-            await call.message.answer(f"📊 Jami: {total}\nFaol: {active}\nO‘zaro matchlar: {matches_count}")
+            today = datetime.now(timezone.utc).date().isoformat()
+            new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
+            registered_today = one("SELECT COUNT(*) n FROM users WHERE substr(registered_at,1,10)=?", (today,))["n"]
+            await call.message.answer(
+                f"📊 <b>LoveOrbit statistikasi</b>\nJami kirganlar: {total}\nFaol profillar: {active}\n"
+                f"Bugun yangi kirganlar: {new_today}\nBugun ro‘yxatdan o‘tganlar: {registered_today}\n"
+                f"O‘zaro matchlar: {matches_count}"
+            )
+        elif action == "users":
+            rows = all_rows("SELECT id,name,age,city,first_seen_at,registered_at,banned FROM users ORDER BY first_seen_at DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Hozircha foydalanuvchilar yo‘q.")
+            for row in rows:
+                status = "🚫 Bloklangan" if row["banned"] else ("✅ Ro‘yxatdan o‘tgan" if row["registered_at"] else "🕓 Ro‘yxatdan o‘tmagan")
+                joined = escape(str(row["first_seen_at"] or "—"))
+                registered = escape(str(row["registered_at"] or "—"))
+                name = escape(str(row["name"] or "Noma’lum"))
+                await call.message.answer(
+                    f"👤 <b>{name}</b> · {row['age'] or '—'}\nID: <code>{row['id']}</code>\n"
+                    f"Shahar: {escape(str(row['city'] or '—'))}\nHolat: {status}\n"
+                    f"Birinchi kirish: <code>{joined}</code>\nRo‘yxatdan o‘tish: <code>{registered}</code>",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="⛔ Ban" if not row["banned"] else "♻️ Unban",
+                                             callback_data=f"admin:ban:{row['id']}" if not row["banned"] else f"admin:unban:{row['id']}")
+                    ]])
+                )
         elif action == "banned":
             rows = all_rows("SELECT id,name FROM users WHERE banned=1 ORDER BY id DESC LIMIT 20")
             if not rows:
