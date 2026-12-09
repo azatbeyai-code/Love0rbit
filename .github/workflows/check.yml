@@ -16,12 +16,18 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements.txt
-      - run: python -m py_compile main.py drive_archive.py
+      - run: python -m py_compile main.py drive_archive.py i18n.py
       - name: Import, database, backup and discovery smoke tests
         run: |
           BOT_TOKEN=123456:TEST_TOKEN DB_PATH=/tmp/loveorbit-ci.sqlite3 python - <<'PY'
           from datetime import datetime, timedelta, timezone
           import main
+          from i18n import tr, gender_from_label, preference_from_label
+
+          assert "Введите своё имя" in tr("ru", "registration_name_prompt")
+          assert "Enter your name" in tr("en", "edit_name_prompt")
+          assert gender_from_label("ru", "Женщина") == "Ayol"
+          assert preference_from_label("en", "No preference") == "all"
 
           cols = {r["name"] for r in main.all_rows("PRAGMA table_info(users)")}
           assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
