@@ -207,7 +207,7 @@ def create_database_snapshot() -> bytes:
 
 
 async def upload_database_backup(content: bytes) -> dict | None:
-    if not MEDIA_ARCHIVE_ACTIVE or not ADMIN_IDS:
+    if not drive_archive.configured or not ADMIN_IDS:
         return None
     filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
     admin_id = min(ADMIN_IDS)
@@ -235,7 +235,7 @@ async def send_admin_backup(message: Message, bot: Bot) -> None:
     content = create_database_snapshot()
     filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
     drive_result = None
-    if MEDIA_ARCHIVE_ACTIVE:
+    if drive_archive.configured:
         try:
             drive_result = await upload_database_backup(content)
         except Exception:
@@ -257,8 +257,8 @@ async def send_admin_backup(message: Message, bot: Bot) -> None:
 async def automatic_backup_loop(bot: Bot) -> None:
     while True:
         await asyncio.sleep(BACKUP_INTERVAL_HOURS * 3600)
-        if not MEDIA_ARCHIVE_ACTIVE:
-            logging.warning("Automatic backup skipped: private Google Drive archive is not configured.")
+        if not drive_archive.configured:
+            logging.warning("Automatic backup skipped: Google Drive OAuth is not configured.")
             continue
         try:
             content = create_database_snapshot()
@@ -1726,7 +1726,22 @@ async def main():
                 pass
         return True
 
-    await dp.start_polling(bot)
+    backup_task = None
+    if AUTO_BACKUP_ENABLED:
+        if drive_archive.configured:
+            backup_task = asyncio.create_task(automatic_backup_loop(bot))
+            logging.info("Automatic database backups enabled every %s hours.", BACKUP_INTERVAL_HOURS)
+        else:
+            logging.warning("AUTO_BACKUP_ENABLED=true but Google Drive OAuth credentials are missing.")
+    try:
+        await dp.start_polling(bot)
+    finally:
+        if backup_task:
+            backup_task.cancel()
+            try:
+                await backup_task
+            except asyncio.CancelledError:
+                pass
 
 
 if __name__ == "__main__":
