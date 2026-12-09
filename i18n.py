@@ -266,6 +266,32 @@ TEXTS.update({
     "profile_bio_label": {"uz": "📝", "ru": "📝", "en": "📝"},
 })
 
+TEXTS.update({
+    "filter_age_button": {
+        "uz": "🎂 Yosh oralig‘ini o‘zgartirish",
+        "ru": "🎂 Изменить возрастной диапазон",
+        "en": "🎂 Change age range",
+    },
+    "filter_city_button": {
+        "uz": "📍 Shaharni tanlash",
+        "ru": "📍 Выбрать город",
+        "en": "📍 Choose city",
+    },
+    "filter_reset_button": {
+        "uz": "♻️ Filtrlarni tozalash",
+        "ru": "♻️ Сбросить фильтры",
+        "en": "♻️ Reset filters",
+    },
+    "filters_title": {
+        "uz": "🎯 <b>Qidiruv filtrlari</b>\n\nYosh: {min_age}–{max_age}\nShahar: {city}\nJins: {preference}\n\nFiltrlar anketalarni ko‘rishda qo‘llanadi.",
+        "ru": "🎯 <b>Фильтры поиска</b>\n\nВозраст: {min_age}–{max_age}\nГород: {city}\nПол: {preference}\n\nФильтры применяются при просмотре анкет.",
+        "en": "🎯 <b>Search filters</b>\n\nAge: {min_age}–{max_age}\nCity: {city}\nGender: {preference}\n\nFilters apply when browsing profiles.",
+    },
+    "all_cities": {"uz": "Barcha shaharlar", "ru": "Все города", "en": "All cities"},
+    "any_gender": {"uz": "Farqi yo‘q", "ru": "Неважно", "en": "No preference"},
+    "filter_saved": {"uz": "Saqlandi", "ru": "Сохранено", "en": "Saved"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
