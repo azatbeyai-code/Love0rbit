@@ -357,9 +357,11 @@ async def main():
             greetings = {"uz":"💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", "ru":"💞 Love0rbit — здесь начинаются новые знакомства!", "en":"💞 Love0rbit — new connections start here!"}
             await message.answer(greetings[lang], reply_markup=main_menu(lang))
         else:
-            await message.answer("💞 Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="✅ Roziman va davom etaman", callback_data="consent:accept")
-            ]]))
+            await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+            ]))
 
     @dp.callback_query(F.data == "consent:accept")
     async def accept_consent(call: CallbackQuery, state: FSMContext):
@@ -369,8 +371,9 @@ async def main():
             "ON CONFLICT(id) DO UPDATE SET consent_at=excluded.consent_at,last_seen=excluded.last_seen",
             (uid, now, now, now))
         await call.answer("Rozilik saqlandi")
-        if one("SELECT id FROM users WHERE id=?", (uid,)):
-            await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu())
+        profile = one("SELECT name FROM users WHERE id=?", (uid,))
+        if profile and profile["name"]:
+            await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
         else:
             await start_registration(call.message, state)
 
@@ -388,10 +391,18 @@ async def main():
         if lang not in {"uz", "ru", "en"}:
             await call.answer("Invalid language", show_alert=True)
             return
-        run("UPDATE users SET language=? WHERE id=?", (lang, call.from_user.id))
-        messages = {"uz":"Til o‘zgartirildi.", "ru":"Язык изменён.", "en":"Language updated."}
-        await call.answer(messages[lang])
-        await call.message.answer(messages[lang], reply_markup=main_menu(lang))
+        uid = call.from_user.id
+        now = datetime.now(timezone.utc).isoformat()
+        run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET language=excluded.language", (uid, now, lang))
+        prompts = {
+            "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
+            "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
+            "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
+        }
+        buttons = [[InlineKeyboardButton(text={"uz":"✅ Roziman", "ru":"✅ Принимаю", "en":"✅ I agree"}[lang], callback_data="consent:accept")]]
+        await call.answer()
+        await call.message.answer(prompts[lang], reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -980,6 +991,9 @@ async def main():
         run("DELETE FROM skips WHERE skipper=? OR skipped=?", (uid, uid))
         run("DELETE FROM blocks WHERE blocker=? OR blocked=?", (uid, uid))
         run("DELETE FROM reports WHERE reporter=? OR reported=?", (uid, uid))
+        run("DELETE FROM payments WHERE user_id=?", (uid,))
+        run("DELETE FROM rate_limits WHERE user_id=?", (uid,))
+        run("DELETE FROM fsm_data WHERE storage_key LIKE ?", (f"%:{uid}:%",))
         await message.answer("Profilingiz va unga bog‘liq ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
@@ -1001,6 +1015,7 @@ async def main():
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
+                [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
             ])
         )
 
@@ -1071,6 +1086,18 @@ async def main():
         if message.text and message.text.startswith("/"):
             return
         await message.answer("Menyudan kerakli bo‘limni tanlang yoki /start buyrug‘ini yuboring.", reply_markup=main_menu())
+
+    @dp.errors()
+    async def global_error_handler(event):
+        logging.exception("Unhandled update error", exc_info=event.exception)
+        update = event.update
+        message = getattr(update, "message", None) or getattr(update, "callback_query", None)
+        if message:
+            try:
+                await message.answer("Kechirasiz, vaqtinchalik texnik xatolik yuz berdi. Birozdan so‘ng qayta urinib ko‘ring.")
+            except Exception:
+                pass
+        return True
 
     await dp.start_polling(bot)
 
