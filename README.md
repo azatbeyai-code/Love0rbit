@@ -6,12 +6,15 @@ Telegram dating bot for adults (18+), built with Python, aiogram 3 and SQLite.
 
 - Profile registration: name, age, gender, preference, city, bio and optional photo
 - 18+ age gate
-- Discover profiles with Like / Skip
+- Discover profiles with Like / Skip and mutual preference matching
+- Edit profile details after registration
+- Persistent age-range and city discovery filters
 - Mutual matches
 - Bot-relayed private text and media chat between matches
 - Block and report users
 - Hide and delete profile
-- Basic admin statistics and report notifications
+- Admin statistics, report review, and account restrictions
+- SQLite-backed FSM state so in-progress registration/chat steps survive bot restarts
 
 ## Setup
 
@@ -30,4 +33,4 @@ Set the start command to `python main.py` and add the environment variables in y
 
 ## Important
 
-This is an initial functional MVP, not a fully audited production dating platform. Before public launch, add persistent FSM storage, moderation workflows, rate limits, stronger content/photo moderation, privacy/terms pages, backups, and operational monitoring. Do not publish your bot token or commit secrets.
+This is a functional MVP, not a fully audited production dating platform. Before a public launch, add rate limits, stronger content/photo moderation, privacy/terms pages, database backups, and operational monitoring. Premium payments and full multilingual UI are not enabled. Use persistent hosting storage for the SQLite database; an ephemeral filesystem can lose user data on redeploy. Do not publish your bot token or commit secrets.
