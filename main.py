@@ -912,7 +912,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_created"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
@@ -931,7 +931,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_ready"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo)
     async def reg_photo_invalid(message: Message):
@@ -1409,6 +1409,12 @@ async def main():
             await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False, lang=lang)
+        status_key = {
+            "approved": "profile_review_approved_label",
+            "pending": "profile_review_pending_label",
+            "rejected": "profile_review_rejected_label",
+        }.get(u["moderation_status"], "profile_review_pending_label")
+        await message.answer(tr(lang, "profile_review_status", status=tr(lang, status_key)))
         await message.answer(
             tr(lang, "profile_edit_title"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -1447,9 +1453,9 @@ async def main():
         if not 2 <= len(value) <= 30:
             await message.answer(tr(lang, "edit_name_invalid"))
             return
-        run("UPDATE users SET name=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET name=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_name"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.age)
     async def profile_edit_age(message: Message, state: FSMContext):
@@ -1462,9 +1468,9 @@ async def main():
         if not 18 <= value <= 99:
             await message.answer(tr(lang, "age_range"))
             return
-        run("UPDATE users SET age=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_age"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.city)
     async def profile_edit_city(message: Message, state: FSMContext):
@@ -1473,9 +1479,9 @@ async def main():
         if not 2 <= len(value) <= 50:
             await message.answer(tr(lang, "edit_city_invalid"))
             return
-        run("UPDATE users SET city=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET city=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_city"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
@@ -1483,16 +1489,16 @@ async def main():
         lang = get_language(message.from_user.id)
         await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
-        run("UPDATE users SET photo_id=? WHERE id=?", (photo.file_id, message.from_user.id))
+        run("UPDATE users SET photo_id=?,moderation_status='pending' WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_photo"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, Command("removephoto"))
     async def profile_remove_photo(message: Message, state: FSMContext):
         lang = get_language(message.from_user.id)
-        run("UPDATE users SET photo_id=NULL WHERE id=?", (message.from_user.id,))
+        run("UPDATE users SET photo_id=NULL,moderation_status='pending' WHERE id=?", (message.from_user.id,))
         await state.clear()
-        await message.answer(tr(lang, "profile_removed_photo"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
@@ -1506,9 +1512,9 @@ async def main():
         if not 10 <= len(value) <= 300:
             await message.answer(tr(lang, "edit_bio_invalid"))
             return
-        run("UPDATE users SET bio=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET bio=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_bio"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
@@ -1521,6 +1527,13 @@ async def main():
         lang = get_language(message.from_user.id)
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
             await message.answer(tr(lang, "banned"))
+            return
+        profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not profile:
+            await message.answer(tr(lang, "not_registered"))
+            return
+        if profile["moderation_status"] != "approved":
+            await message.answer(tr(lang, "profile_pending_blocked"))
             return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang))
