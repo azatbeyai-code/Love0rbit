@@ -32,7 +32,7 @@ jobs:
           cols = {r["name"] for r in main.all_rows("PRAGMA table_info(users)")}
           assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
                   "registered_at", "language_selected", "media_consent",
-                  "media_consent_decided_at", "boost_until", "incognito"} <= cols
+                  "media_consent_decided_at", "boost_until", "incognito", "moderation_status"} <= cols
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='support_tickets'")
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='db_backups'")
           assert main.MEDIA_ARCHIVE_ACTIVE is False
@@ -61,6 +61,8 @@ jobs:
           assert main.find_next_candidate(1001)["id"] == 1002, "Visible profile should be discoverable"
           main.run("UPDATE users SET incognito=1,premium_until=? WHERE id=1002", (past,))
           assert main.find_next_candidate(1001)["id"] == 1002, "Expired Premium must not keep Incognito active"
+          main.run("UPDATE users SET moderation_status='pending' WHERE id=1002")
+          assert main.find_next_candidate(1001) is None, "Unapproved profiles must not appear in discovery"
 
           snapshot = main.create_database_snapshot()
           assert snapshot.startswith(b"SQLite format 3\x00"), "Database backup must be a valid SQLite image"
