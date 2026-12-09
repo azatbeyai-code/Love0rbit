@@ -689,8 +689,8 @@ async def main():
             "ON CONFLICT(id) DO UPDATE SET consent_at=excluded.consent_at,last_seen=excluded.last_seen",
             (uid, now, now, now))
         await call.answer(tr(get_language(call.from_user.id), "consent_saved"))
-        profile = one("SELECT name FROM users WHERE id=?", (uid,))
-        if MEDIA_ARCHIVE_ACTIVE:
+        profile = one("SELECT name,media_consent_decided_at FROM users WHERE id=?", (uid,))
+        if MEDIA_ARCHIVE_ACTIVE and profile and profile["media_consent_decided_at"] is None:
             lang = get_language(uid)
             await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
         elif profile and profile["name"]:
