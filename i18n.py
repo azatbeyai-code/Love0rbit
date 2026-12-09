@@ -501,6 +501,24 @@ TEXTS.update({
     },
 })
 
+TEXTS.update({
+    "open_match_hint": {
+        "uz": "💬 {name} bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.",
+        "ru": "💬 Чтобы начать переписку с {name}, выберите раздел «Чаты».",
+        "en": "💬 To start chatting with {name}, open the Chats section.",
+    },
+    "cancelled": {
+        "uz": "Amal bekor qilindi.",
+        "ru": "Действие отменено.",
+        "en": "Action cancelled.",
+    },
+    "photo_edit_invalid": {
+        "uz": "Rasm yuboring yoki /removephoto buyrug‘ini yozing.",
+        "ru": "Отправьте фото или используйте команду /removephoto.",
+        "en": "Send a photo or use /removephoto.",
+    },
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
