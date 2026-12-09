@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS users (
  banned INTEGER NOT NULL DEFAULT 0,
  banned_reason TEXT NOT NULL DEFAULT '',
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
- premium_until TEXT, last_seen TEXT
+ premium_until TEXT, last_seen TEXT,
+ first_seen_at TEXT, registered_at TEXT
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -93,6 +94,8 @@ for column, definition in (
     ("consent_at", "TEXT"),
     ("premium_until", "TEXT"),
     ("last_seen", "TEXT"),
+    ("first_seen_at", "TEXT"),
+    ("registered_at", "TEXT"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -355,6 +358,9 @@ async def main():
 
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
+        now = datetime.now(timezone.utc).isoformat()
+        run("INSERT OR IGNORE INTO users(id,created_at,first_seen_at,last_seen) VALUES(?,?,?,?)",
+            (message.from_user.id, now, now, now))
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if u and u["banned"]:
             await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
@@ -497,10 +503,10 @@ async def main():
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
@@ -512,10 +518,10 @@ async def main():
     async def reg_photo(message: Message, state: FSMContext):
         data = await state.get_data()
         photo_id = message.photo[-1].file_id
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
