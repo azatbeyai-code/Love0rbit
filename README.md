@@ -6,7 +6,7 @@ An 18+ Telegram dating bot built with Python, aiogram 3 and SQLite.
 
 - 18+ onboarding with explicit consent and language selection (Uzbek, Russian, English menu labels)
 - Profile with name, age, gender, preference, city, bio and optional photo
-- Profile editing, hide/show and deletion
+- Profile editing, hide/show, confirmed account deletion and personal data export via `/mydata`
 - Profile discovery with mutual gender preferences, age and city filters
 - Likes, mutual matches, incoming likes and bot-relayed private chat
 - Block and report flows with basic rate limits
@@ -65,4 +65,4 @@ When enabled, users are asked separately whether they agree to media archiving. 
 
 ## Important limitations
 
-This is a deployable MVP, not a legally or operationally audited dating service. The language selection currently translates the main menu and greeting; several registration, moderation and help prompts remain Uzbek. Premium currently grants unlimited Likes only; profile boosts, invisibility and other advertised perks are not implemented. There is no image moderation, automated age verification, automated backup/restore, or guaranteed 24/7 uptime on a free hosting tier. Configure persistent storage and monitoring, and review privacy, safety and local legal requirements before public launch.
+This is a deployable MVP, not a legally or operationally audited dating service. Language selection currently translates the main menu, greeting and media-archive consent; several registration, moderation and help prompts remain Uzbek. The 18+ gate is self-declared and is not identity or age verification. There is no automated image moderation, database restore workflow, or guaranteed 24/7 uptime on a free hosting tier. Daily backups require Google Drive OAuth and `AUTO_BACKUP_ENABLED=true`; without that configuration only the manual Telegram backup is available. Configure persistent storage and monitoring, and review privacy, safety and local legal requirements before public launch.
