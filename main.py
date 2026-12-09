@@ -29,9 +29,11 @@ DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
 PREMIUM_PRICE_STARS = max(1, int(os.getenv("PREMIUM_PRICE_STARS", "100")))
 PREMIUM_DAYS = max(1, int(os.getenv("PREMIUM_DAYS", "30")))
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
-PRIVACY_URL = os.getenv("PRIVACY_URL", "")
-TERMS_URL = os.getenv("TERMS_URL", "")
+PRIVACY_URL = os.getenv("PRIVACY_URL", "https://raw.githubusercontent.com/azatbeyai-code/Love0rbit/main/PRIVACY.md")
+TERMS_URL = os.getenv("TERMS_URL", "https://raw.githubusercontent.com/azatbeyai-code/Love0rbit/main/TERMS.md")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
+pending_restore: dict[int, bytes] = {}
+MAX_RESTORE_BYTES = 19 * 1024 * 1024
 MEDIA_ARCHIVE_ENABLED = os.getenv("MEDIA_ARCHIVE_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 MAX_ARCHIVE_MEDIA_BYTES = max(1024 * 1024, int(os.getenv("MAX_ARCHIVE_MEDIA_BYTES", str(19 * 1024 * 1024))))
 AUTO_BACKUP_ENABLED = os.getenv("AUTO_BACKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
@@ -197,11 +199,54 @@ def run(sql, args=()):
     return cur
 
 
+def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
+    """Reject corrupt or structurally unsafe SQLite backups before restoring."""
+    if not content or len(content) > MAX_RESTORE_BYTES:
+        return False, "Backup file is empty or exceeds the supported size limit."
+    candidate = sqlite3.connect(":memory:")
+    try:
+        candidate.deserialize(content)
+        integrity = candidate.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            return False, "SQLite integrity check failed."
+        tables = {row[0] for row in candidate.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        required = {
+            "users", "likes", "skips", "blocks", "reports", "payments",
+            "fsm_data", "rate_limits", "media_archive", "support_tickets", "db_backups",
+        }
+        if not required.issubset(tables):
+            return False, "Backup schema is incomplete or from an incompatible bot version."
+        user_columns = {row[1] for row in candidate.execute("PRAGMA table_info(users)")}
+        required_columns = {
+            "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
+            "active", "banned", "consent_at", "premium_until", "boost_until",
+            "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
+        }
+        if not required_columns.issubset(user_columns):
+            return False, "Backup user schema is older than the current bot."
+        unsafe = candidate.execute(
+            "SELECT type,name FROM sqlite_master WHERE type IN ('trigger','view')"
+        ).fetchall()
+        if unsafe:
+            return False, "Backup contains unsupported database objects."
+        return True, "Backup is valid."
+    except (sqlite3.DatabaseError, ValueError, TypeError) as exc:
+        return False, f"Invalid SQLite backup: {str(exc)[:200]}"
+    finally:
+        candidate.close()
+
+
 def create_database_snapshot() -> bytes:
     """Create a consistent SQLite backup in memory; no backup file is written to disk."""
     snapshot_db = sqlite3.connect(":memory:")
     try:
         db.backup(snapshot_db)
+        # Normalize snapshots copied from a WAL-mode live database before serialization.
+        # VACUUM rebuilds the in-memory snapshot as a standalone SQLite image that
+        # can be safely deserialized and validated during restore.
+        snapshot_db.execute("VACUUM")
         return snapshot_db.serialize()
     finally:
         snapshot_db.close()
@@ -542,6 +587,10 @@ class SupportFlow(StatesGroup):
 
 class AdminSupportReply(StatesGroup):
     message = State()
+
+
+class RestoreFlow(StatesGroup):
+    upload = State()
 
 
 class FilterEdit(StatesGroup):
@@ -1039,25 +1088,41 @@ async def main():
     async def premium_payment_success(message: Message):
         payment = message.successful_payment
         uid = message.from_user.id
+        lang = get_language(uid)
         if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
             logging.warning("Unexpected payment payload for user %s", uid)
-            await message.answer(tr(get_language(uid), "payment_review"))
+            await message.answer(tr(lang, "payment_review"))
             return
-        existing = one("SELECT premium_until FROM users WHERE id=?", (uid,))
         base = datetime.now(timezone.utc)
-        if existing and existing["premium_until"]:
-            try:
-                previous = datetime.fromisoformat(existing["premium_until"])
-                if previous > base:
-                    base = previous
-            except ValueError:
-                pass
-        expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
-        run("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
-        run("INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) VALUES(?,?,?,?,?,?)",
-            (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
-             payment.total_amount, payment.currency, datetime.now(timezone.utc).isoformat()))
-        lang = get_language(uid)
+        duplicate_payment = False
+        try:
+            with db:
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
+                     payment.total_amount, payment.currency, base.isoformat()),
+                )
+                if inserted.rowcount == 0:
+                    duplicate_payment = True
+                else:
+                    existing = db.execute("SELECT premium_until FROM users WHERE id=?", (uid,)).fetchone()
+                    if existing and existing["premium_until"]:
+                        try:
+                            previous = datetime.fromisoformat(existing["premium_until"])
+                            if previous > base:
+                                base = previous
+                        except ValueError:
+                            pass
+                    expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+                    db.execute("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
+        except Exception:
+            logging.exception("Could not persist Telegram Stars payment for user %s", uid)
+            await message.answer(tr(lang, "payment_review"))
+            return
+        if duplicate_payment:
+            await message.answer("Bu to‘lov avval qayta ishlangan.")
+            return
         await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
@@ -1647,6 +1712,8 @@ async def main():
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
                 [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
                 [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
+                [InlineKeyboardButton(text="♻️ Bazani tiklash", callback_data="admin:restore")],
+                [InlineKeyboardButton(text="👑 Premium boshqaruvi", callback_data="admin:premium")],
             ])
         )
 
@@ -1661,6 +1728,54 @@ async def main():
             await state.set_state(AdminBroadcast.message)
         elif action == "backup":
             await send_admin_backup(call.message, bot)
+        elif action == "restore":
+            await state.set_state(RestoreFlow.upload)
+            await call.message.answer(
+                "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
+                "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
+            )
+        elif action == "premium":
+            rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL ORDER BY premium_until DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Premium obunachilar topilmadi.")
+            for row in rows:
+                await call.message.answer(
+                    f"👑 {escape(str(row['name'] or 'Noma’lum'))} · <code>{row['id']}</code>\n"
+                    f"Amal qilish muddati: <code>{escape(str(row['premium_until']))}</code>",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="➕ Muddatni uzaytirish", callback_data=f"admin:premium_extend:{row['id']}"),
+                        InlineKeyboardButton(text="➖ Premiumni bekor qilish", callback_data=f"admin:premium_revoke:{row['id']}"),
+                    ]])
+                )
+        elif action.startswith("premium_extend:"):
+            target = int(action.split(":", 1)[1])
+            existing = one("SELECT premium_until FROM users WHERE id=?", (target,))
+            if not existing:
+                await call.answer("Foydalanuvchi topilmadi.", show_alert=True)
+                return
+            base = datetime.now(timezone.utc)
+            if existing["premium_until"]:
+                try:
+                    old_expiry = datetime.fromisoformat(existing["premium_until"])
+                    if old_expiry > base:
+                        base = old_expiry
+                except ValueError:
+                    pass
+            expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+            run("UPDATE users SET premium_until=? WHERE id=?", (expiry, target))
+            await call.message.answer(f"Premium {target} uchun {PREMIUM_DAYS} kunga uzaytirildi.")
+            try:
+                await bot.send_message(target, tr(get_language(target), "payment_success", expiry=expiry))
+            except Exception:
+                pass
+        elif action.startswith("premium_revoke:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET premium_until=NULL,incognito=0,boost_until=NULL WHERE id=?", (target,))
+            await call.message.answer(f"Premium {target} uchun bekor qilindi.")
+            try:
+                await bot.send_message(target, "Premium obunangiz administrator tomonidan bekor qilindi.")
+            except Exception:
+                pass
         elif action == "support":
             rows = all_rows("SELECT id,user_id,username,display_name,message,created_at FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 20")
             if not rows:
@@ -1820,6 +1935,162 @@ async def main():
             logging.exception("Support reply delivery failed for ticket %s", ticket_id)
             await message.answer("Javob foydalanuvchiga yetkazilmadi. Qayta urinib ko‘ring.")
         await state.clear()
+
+    @dp.message(Command("restore"))
+    async def restore_command(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        await state.set_state(RestoreFlow.upload)
+        await message.answer(
+            "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
+            "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
+        )
+
+    @dp.message(RestoreFlow.upload, F.document)
+    async def restore_upload(message: Message, state: FSMContext):
+        uid = message.from_user.id
+        if uid not in ADMIN_IDS:
+            await state.clear()
+            return
+        document = message.document
+        filename = (document.file_name or "").lower()
+        if not filename.endswith((".sqlite3", ".sqlite", ".db")):
+            await message.answer("Faqat .sqlite3, .sqlite yoki .db zaxira faylini yuboring.")
+            return
+        if document.file_size and document.file_size > MAX_RESTORE_BYTES:
+            await message.answer(f"Fayl hajmi {MAX_RESTORE_BYTES // (1024 * 1024)} MB dan oshmasligi kerak.")
+            return
+        buffer = io.BytesIO()
+        try:
+            await bot.download(document.file_id, destination=buffer)
+            content = buffer.getvalue()
+            valid, reason = validate_database_snapshot(content)
+            if not valid:
+                await message.answer(f"❌ Zaxira fayli qabul qilinmadi: {escape(reason)}")
+                return
+            pending_restore[uid] = content
+            await state.clear()
+            await message.answer(
+                f"✅ Zaxira tekshirildi. Hajmi: {len(content)} bayt.\n"
+                "Davom etsangiz, hozirgi baza avval alohida nusxalanadi, so‘ng yuklangan baza bilan almashtiriladi.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="♻️ Ha, bazani tiklash", callback_data="restore:confirm")],
+                    [InlineKeyboardButton(text="Bekor qilish", callback_data="restore:cancel")],
+                ])
+            )
+        except Exception as exc:
+            logging.exception("Restore backup upload failed")
+            await message.answer(f"Zaxira faylini o‘qib bo‘lmadi: {escape(str(exc)[:300])}")
+
+    @dp.callback_query(F.data == "restore:cancel")
+    async def restore_cancel(call: CallbackQuery):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        pending_restore.pop(call.from_user.id, None)
+        await call.answer("Tiklash bekor qilindi.")
+        await call.message.answer("Joriy baza o‘zgartirilmadi.")
+
+    @dp.callback_query(F.data == "restore:confirm")
+    async def restore_confirm(call: CallbackQuery):
+        uid = call.from_user.id
+        if uid not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        content = pending_restore.get(uid)
+        if not content:
+            await call.answer("Tiklash fayli topilmadi. /restore ni qayta boshlang.", show_alert=True)
+            return
+        pre_restore = create_database_snapshot()
+        pre_name = f"loveorbit_pre_restore_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+        try:
+            await call.message.answer_document(
+                BufferedInputFile(pre_restore, filename=pre_name),
+                caption="🛟 Tiklashdan oldingi joriy baza nusxasi. Uni saqlab qo‘ying."
+            )
+        except Exception:
+            logging.exception("Could not send pre-restore backup")
+            await call.answer("Joriy baza nusxasini yuborib bo‘lmadi. Tiklash xavfsizlik uchun to‘xtatildi.", show_alert=True)
+            return
+        if drive_archive.configured:
+            try:
+                await upload_database_backup(pre_restore)
+            except Exception:
+                logging.exception("Pre-restore Drive backup failed; Telegram copy was already sent.")
+        source = sqlite3.connect(":memory:")
+        try:
+            source.deserialize(content)
+            db.commit()
+            source.backup(db)
+            db.commit()
+            integrity = db.execute("PRAGMA integrity_check").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise RuntimeError("Restored database integrity check failed")
+            pending_restore.pop(uid, None)
+            await call.answer("Baza tiklandi.")
+            await call.message.answer(
+                "✅ LoveOrbit bazasi tiklandi. Botni qayta ishga tushiring va asosiy bo‘limlarni tekshiring."
+            )
+        except Exception as exc:
+            logging.exception("Database restore failed; attempting rollback to pre-restore snapshot")
+            rollback_db = sqlite3.connect(":memory:")
+            try:
+                rollback_db.deserialize(pre_restore)
+                rollback_db.backup(db)
+                db.commit()
+                logging.info("Pre-restore database snapshot was restored after failure.")
+            except Exception:
+                logging.critical("Rollback to pre-restore database snapshot failed.", exc_info=True)
+            finally:
+                rollback_db.close()
+            await call.answer("Tiklashda xatolik yuz berdi.", show_alert=True)
+            await call.message.answer(f"Tiklash yakunlanmadi: {escape(str(exc)[:300])}")
+        finally:
+            source.close()
+
+    @dp.message(Command("premium_grant"))
+    async def premium_grant_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        parts = (message.text or "").split()
+        if len(parts) not in (2, 3) or not parts[1].isdigit() or (len(parts) == 3 and not parts[2].isdigit()):
+            await message.answer("Foydalanish: /premium_grant USER_ID [KUN]")
+            return
+        target = int(parts[1])
+        days = int(parts[2]) if len(parts) == 3 else PREMIUM_DAYS
+        if not 1 <= days <= 365 or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await message.answer("Foydalanuvchi topilmadi yoki kunlar soni 1–365 oralig‘ida emas.")
+            return
+        existing = one("SELECT premium_until FROM users WHERE id=?", (target,))
+        base = datetime.now(timezone.utc)
+        if existing["premium_until"]:
+            try:
+                old_expiry = datetime.fromisoformat(existing["premium_until"])
+                if old_expiry > base:
+                    base = old_expiry
+            except ValueError:
+                pass
+        expiry = (base + timedelta(days=days)).isoformat()
+        run("UPDATE users SET premium_until=? WHERE id=?", (expiry, target))
+        await message.answer(f"Premium {target} uchun {days} kunga faollashtirildi. {expiry}")
+
+    @dp.message(Command("premium_revoke"))
+    async def premium_revoke_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            await message.answer("Foydalanish: /premium_revoke USER_ID")
+            return
+        target = int(parts[1])
+        if not one("SELECT id FROM users WHERE id=?", (target,)):
+            await message.answer("Foydalanuvchi topilmadi.")
+            return
+        run("UPDATE users SET premium_until=NULL,incognito=0,boost_until=NULL WHERE id=?", (target,))
+        await message.answer(f"Premium {target} uchun bekor qilindi.")
 
     @dp.message(Command("backup"))
     async def backup_command(message: Message):
