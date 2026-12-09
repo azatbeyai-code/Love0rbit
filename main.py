@@ -20,6 +20,7 @@ from aiogram.types import (
     InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, BufferedInputFile
 )
 from dotenv import load_dotenv
+from drive_archive import GoogleDriveArchive, DriveArchiveError
 
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -30,6 +31,17 @@ SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "")
 TERMS_URL = os.getenv("TERMS_URL", "")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
+MEDIA_ARCHIVE_ENABLED = os.getenv("MEDIA_ARCHIVE_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+MAX_ARCHIVE_MEDIA_BYTES = max(1024 * 1024, int(os.getenv("MAX_ARCHIVE_MEDIA_BYTES", str(19 * 1024 * 1024))))
+drive_archive = GoogleDriveArchive(
+    client_id=os.getenv("GOOGLE_DRIVE_CLIENT_ID", ""),
+    client_secret=os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", ""),
+    refresh_token=os.getenv("GOOGLE_DRIVE_REFRESH_TOKEN", ""),
+    root_folder_id=os.getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID", ""),
+)
+MEDIA_ARCHIVE_ACTIVE = MEDIA_ARCHIVE_ENABLED and drive_archive.configured
+if MEDIA_ARCHIVE_ENABLED and not drive_archive.configured:
+    logging.warning("Media archive requested but Google Drive OAuth credentials are incomplete; archive is disabled.")
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN is missing. Add it to the environment variables.")
@@ -52,7 +64,8 @@ CREATE TABLE IF NOT EXISTS users (
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
  premium_until TEXT, boost_until TEXT, last_seen TEXT,
  first_seen_at TEXT, registered_at TEXT,
- language_selected INTEGER NOT NULL DEFAULT 0
+ language_selected INTEGER NOT NULL DEFAULT 0,
+ media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -83,6 +96,26 @@ CREATE TABLE IF NOT EXISTS rate_limits (
  user_id INTEGER NOT NULL, action TEXT NOT NULL, window_start TEXT NOT NULL,
  count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, action)
 );
+CREATE TABLE IF NOT EXISTS media_archive (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id INTEGER NOT NULL,
+ category TEXT NOT NULL,
+ media_type TEXT NOT NULL,
+ telegram_file_id TEXT,
+ telegram_file_unique_id TEXT,
+ drive_file_id TEXT NOT NULL,
+ filename TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ file_size INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'archived'
+);
+CREATE INDEX IF NOT EXISTS idx_media_archive_user ON media_archive(user_id, created_at);
+CREATE TABLE IF NOT EXISTS media_archive_folders (
+ user_id INTEGER PRIMARY KEY,
+ drive_folder_id TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
 """)
 db.commit()
 
@@ -101,6 +134,8 @@ for column, definition in (
     ("first_seen_at", "TEXT"),
     ("registered_at", "TEXT"),
     ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
+    ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
+    ("media_consent_decided_at", "TEXT"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -192,6 +227,94 @@ def allow_action(user_id: int, action: str, limit: int, seconds: int) -> bool:
         return False
     run("UPDATE rate_limits SET count=count+1 WHERE user_id=? AND action=?", (user_id, action))
     return True
+
+
+async def archive_telegram_media(
+    bot: Bot,
+    user_id: int,
+    file_id: str,
+    file_unique_id: str,
+    category: str,
+    media_type: str,
+    filename: str,
+    mime_type: str,
+    *,
+    peer_id: int | None = None,
+) -> bool:
+    """Archive a Telegram attachment to private Drive without writing it to disk."""
+    if not MEDIA_ARCHIVE_ACTIVE:
+        return False
+    owner = one("SELECT media_consent FROM users WHERE id=? AND banned=0", (user_id,))
+    if not owner or not owner["media_consent"]:
+        return False
+    if peer_id is not None:
+        peer = one("SELECT media_consent FROM users WHERE id=? AND banned=0", (peer_id,))
+        if not peer or not peer["media_consent"]:
+            return False
+    if file_unique_id and one(
+        "SELECT id FROM media_archive WHERE user_id=? AND telegram_file_unique_id=? AND status='archived'",
+        (user_id, file_unique_id),
+    ):
+        return True
+    try:
+        remote = await bot.get_file(file_id)
+        size = int(remote.file_size or 0)
+        if size > MAX_ARCHIVE_MEDIA_BYTES:
+            logging.info("Drive archive skipped: media too large (%s bytes) for user %s", size, user_id)
+            return False
+        buffer = io.BytesIO()
+        await bot.download(file_id, destination=buffer)
+        content = buffer.getvalue()
+        if len(content) > MAX_ARCHIVE_MEDIA_BYTES:
+            logging.info("Drive archive skipped after download: media too large for user %s", user_id)
+            return False
+        result = await drive_archive.upload(
+            user_id=user_id,
+            category=category,
+            filename=filename or f"{media_type}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}",
+            mime_type=mime_type or "application/octet-stream",
+            content=content,
+        )
+        run(
+            "INSERT INTO media_archive(user_id,category,media_type,telegram_file_id,telegram_file_unique_id,"
+            "drive_file_id,filename,mime_type,file_size,created_at,status) VALUES(?,?,?,?,?,?,?,?,?,?, 'archived')",
+            (user_id, category, media_type, file_id, file_unique_id, result["id"],
+             result["name"], result["mime_type"], len(content), datetime.now(timezone.utc).isoformat()),
+        )
+        return True
+    except Exception as exc:
+        logging.exception("Google Drive media archive failed for user %s", user_id)
+        for admin_id in ADMIN_IDS:
+            try:
+                await bot.send_message(admin_id, f"⚠️ Media arxivlashda xatolik. Foydalanuvchi ID: <code>{user_id}</code>. Xato: {escape(str(exc)[:500])}")
+            except Exception:
+                pass
+        return False
+
+
+def message_media_info(message: Message):
+    if message.photo:
+        item = message.photo[-1]
+        return item.file_id, item.file_unique_id, "photo", f"photo_{item.file_unique_id}.jpg", "image/jpeg"
+    if message.video:
+        item = message.video
+        return item.file_id, item.file_unique_id, "video", item.file_name or f"video_{item.file_unique_id}.mp4", item.mime_type or "video/mp4"
+    if message.animation:
+        item = message.animation
+        return item.file_id, item.file_unique_id, "animation", item.file_name or f"animation_{item.file_unique_id}.mp4", item.mime_type or "video/mp4"
+    if message.document:
+        item = message.document
+        return item.file_id, item.file_unique_id, "document", item.file_name or f"document_{item.file_unique_id}", item.mime_type or "application/octet-stream"
+    if message.audio:
+        item = message.audio
+        return item.file_id, item.file_unique_id, "audio", item.file_name or f"audio_{item.file_unique_id}.mp3", item.mime_type or "audio/mpeg"
+    if message.voice:
+        item = message.voice
+        return item.file_id, item.file_unique_id, "voice", f"voice_{item.file_unique_id}.ogg", item.mime_type or "audio/ogg"
+    if message.video_note:
+        item = message.video_note
+        return item.file_id, item.file_unique_id, "video_note", f"video_note_{item.file_unique_id}.mp4", "video/mp4"
+    return None
 
 
 def is_premium(user_id: int) -> bool:
@@ -388,6 +511,17 @@ async def main():
             prompts = {"uz":"Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", "ru":"Примите условия использования и политику конфиденциальности.", "en":"Please accept the terms of use and privacy policy to continue."}
             await message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
             return
+        if u and MEDIA_ARCHIVE_ACTIVE and u["media_consent_decided_at"] is None:
+            await message.answer(
+                "Maxfiylik: profil rasmingiz va bot orqali yuborilgan media fayllar yopiq Google Drive arxivida saqlanishi mumkin. "
+                "Chat media arxivlanishi uchun suhbatdagi ikkala foydalanuvchi ham rozilik berishi kerak. "
+                "Rozilik bermasangiz ham botdan foydalanishingiz mumkin.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="✅ Media arxiviga roziman", callback_data="media_consent:yes")],
+                    [InlineKeyboardButton(text="❌ Arxivlanmasin", callback_data="media_consent:no")],
+                ])
+            )
+            return
         if u:
             run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
             lang = get_language(message.from_user.id)
@@ -409,8 +543,34 @@ async def main():
             (uid, now, now, now))
         await call.answer("Rozilik saqlandi")
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
-        if profile and profile["name"]:
+        if MEDIA_ARCHIVE_ACTIVE:
+            await call.message.answer(
+                "Media maxfiyligi: profil rasmlari va bot orqali yuborilgan media yopiq Google Drive arxivida saqlanishi mumkin. "
+                "Chat media arxivlanishi uchun ikkala suhbatdosh ham rozilik berishi kerak. Bu ixtiyoriy.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="✅ Media arxiviga roziman", callback_data="media_consent:yes")],
+                    [InlineKeyboardButton(text="❌ Arxivlanmasin", callback_data="media_consent:no")],
+                ])
+            )
+        elif profile and profile["name"]:
             await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
+        else:
+            await start_registration(call.message, state)
+
+    @dp.callback_query(F.data.startswith("media_consent:"))
+    async def media_consent_set(call: CallbackQuery, state: FSMContext):
+        choice = call.data.split(":", 1)[1]
+        if choice not in {"yes", "no"}:
+            await call.answer("Noto‘g‘ri tanlov.", show_alert=True)
+            return
+        uid = call.from_user.id
+        now = datetime.now(timezone.utc).isoformat()
+        run("UPDATE users SET media_consent=?,media_consent_decided_at=? WHERE id=?",
+            (1 if choice == "yes" else 0, now, uid))
+        await call.answer("Rozilik saqlandi.")
+        profile = one("SELECT name FROM users WHERE id=?", (uid,))
+        if profile and profile["name"]:
+            await call.message.answer("Tanlovingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
         else:
             await start_registration(call.message, state)
 
@@ -535,7 +695,10 @@ async def main():
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        photo_id = message.photo[-1].file_id
+        photo = message.photo[-1]
+        photo_id = photo.file_id
+        await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
+                                     "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
         run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
             "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
@@ -886,6 +1049,12 @@ async def main():
             await message.answer("Bu foydalanuvchi bilan aloqa cheklangan.")
             await state.clear()
             return
+        media = message_media_info(message)
+        if media:
+            await archive_telegram_media(
+                bot, message.from_user.id, media[0], media[1], "chat", media[2], media[3], media[4],
+                peer_id=target,
+            )
         if not allow_action(message.from_user.id, "chat", 15, 60):
             await message.answer("Xabar yuborish tezligi cheklangan. Bir daqiqadan so‘ng urinib ko‘ring.")
             return
@@ -1006,7 +1175,10 @@ async def main():
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
-        run("UPDATE users SET photo_id=? WHERE id=?", (message.photo[-1].file_id, message.from_user.id))
+        photo = message.photo[-1]
+        await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
+                                     "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
+        run("UPDATE users SET photo_id=? WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
         await message.answer("✅ Profil surati yangilandi.", reply_markup=main_menu())
 
@@ -1046,6 +1218,14 @@ async def main():
     @dp.message(F.text.in_(MENU_TEXTS["delete"]))
     async def delete_profile(message: Message):
         uid = message.from_user.id
+        archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=? AND status='archived'", (uid,))
+        for item in archived:
+            try:
+                await drive_archive.delete(item["drive_file_id"])
+                run("DELETE FROM media_archive WHERE id=?", (item["id"],))
+            except Exception:
+                logging.exception("Drive deletion failed for media archive record %s", item["id"])
+                run("UPDATE media_archive SET status='pending_delete' WHERE id=?", (item["id"],))
         run("DELETE FROM users WHERE id=?", (uid,))
         run("DELETE FROM likes WHERE liker=? OR liked=?", (uid, uid))
         run("DELETE FROM skips WHERE skipper=? OR skipped=?", (uid, uid))
@@ -1059,6 +1239,18 @@ async def main():
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
         await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
+
+    @dp.message(Command("drive_status"))
+    async def drive_status(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        await message.answer(
+            f"Google Drive arxivi: {'yoqilgan' if MEDIA_ARCHIVE_ACTIVE else 'o‘chiq'}\n"
+            f"OAuth sozlamalari: {'to‘liq' if drive_archive.configured else 'yetishmaydi'}\n"
+            f"Arxiv hajmi limiti: {MAX_ARCHIVE_MEDIA_BYTES // (1024 * 1024)} MB\n"
+            "Fayllar ommaviy ulashilmaydi; Drive papkasi shaxsiy qoladi."
+        )
 
     @dp.message(Command("id"))
     async def show_telegram_id(message: Message):
@@ -1083,6 +1275,7 @@ async def main():
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
                 [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
+                [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
             ])
         )
 
@@ -1095,6 +1288,33 @@ async def main():
         if action == "broadcast":
             await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
             await state.set_state(AdminBroadcast.message)
+        elif action == "media":
+            rows = all_rows("SELECT id,user_id,category,media_type,filename,file_size,created_at,status FROM media_archive ORDER BY id DESC LIMIT 30")
+            if not rows:
+                await call.message.answer("Media arxivida hozircha fayllar yo‘q.")
+            for row in rows:
+                await call.message.answer(
+                    f"🗂 Media #{row['id']} · {escape(row['category'])}/{escape(row['media_type'])}\n"
+                    f"Foydalanuvchi: <code>{row['user_id']}</code>\n"
+                    f"Fayl: {escape(row['filename'])}\nHajm: {row['file_size']} bayt\n"
+                    f"Holat: {escape(row['status'])}\nSana: {escape(row['created_at'])}",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="🗑 Drive’dan o‘chirish", callback_data=f"admin:media_delete:{row['id']}")
+                    ]])
+                )
+        elif action.startswith("media_delete:"):
+            archive_id = int(action.split(":", 1)[1])
+            item = one("SELECT drive_file_id FROM media_archive WHERE id=?", (archive_id,))
+            if not item:
+                await call.answer("Media yozuvi topilmadi.", show_alert=True)
+                return
+            try:
+                await drive_archive.delete(item["drive_file_id"])
+                run("DELETE FROM media_archive WHERE id=?", (archive_id,))
+                await call.message.answer(f"Media #{archive_id} Drive’dan o‘chirildi.")
+            except Exception as exc:
+                run("UPDATE media_archive SET status='pending_delete' WHERE id=?", (archive_id,))
+                await call.message.answer(f"Drive’dan o‘chirish amalga oshmadi. Qayta urinish kerak: {escape(str(exc)[:300])}")
         elif action == "export":
             rows = all_rows("SELECT id,name,age,gender,looking_for,city,bio,active,banned,first_seen_at,registered_at,premium_until,boost_until FROM users ORDER BY first_seen_at")
             output = io.StringIO(newline="")
