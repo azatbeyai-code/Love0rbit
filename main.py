@@ -550,27 +550,27 @@ class FilterEdit(StatesGroup):
     city = State()
 
 
-def profile_text(u):
+def profile_text(u, lang="uz"):
     return (
         f"👤 <b>{escape(str(u['name'] or ''))}</b>, {u['age']}\n"
         f"📍 {escape(str(u['city'] or ''))}\n"
-        f"📝 {escape(str(u['bio'] or 'Tavsif kiritilmagan'))}"
+        f"📝 {escape(str(u['bio'] or tr(lang, 'profile_bio_missing')))}"
     )
 
 
-def profile_kb(uid):
+def profile_kb(uid, lang="uz"):
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="❤️ Like", callback_data=f"like:{uid}"),
-        InlineKeyboardButton(text="➡️ O‘tkazish", callback_data=f"skip:{uid}")
+        InlineKeyboardButton(text=tr(lang, "profile_like"), callback_data=f"like:{uid}"),
+        InlineKeyboardButton(text=tr(lang, "profile_skip"), callback_data=f"skip:{uid}")
     ], [
-        InlineKeyboardButton(text="🚩 Shikoyat", callback_data=f"report:{uid}"),
-        InlineKeyboardButton(text="⛔ Bloklash", callback_data=f"block:{uid}")
+        InlineKeyboardButton(text=tr(lang, "profile_report"), callback_data=f"report:{uid}"),
+        InlineKeyboardButton(text=tr(lang, "profile_block"), callback_data=f"block:{uid}")
     ]])
 
 
-async def send_profile(target, u, with_actions=True):
-    caption = profile_text(u)
-    markup = profile_kb(u["id"]) if with_actions else None
+async def send_profile(target, u, with_actions=True, lang="uz"):
+    caption = profile_text(u, lang)
+    markup = profile_kb(u["id"], lang) if with_actions else None
     if u["photo_id"]:
         await target.answer_photo(u["photo_id"], caption=caption, reply_markup=markup)
     else:
@@ -620,7 +620,7 @@ async def show_next(message: Message, user_id: int):
     if not candidate:
         await message.answer(tr(get_language(user_id), "no_profiles"))
         return
-    await send_profile(message, candidate)
+    await send_profile(message, candidate, lang=get_language(user_id))
 
 
 
@@ -928,7 +928,7 @@ async def main():
         if not u:
             await call.answer("Profil mavjud emas.", show_alert=True)
             return
-        await send_profile(call.message, u)
+        await send_profile(call.message, u, lang=get_language(call.from_user.id))
         await call.answer()
 
     @dp.message(F.text.in_(MENU_TEXTS["filters"]))
@@ -1310,7 +1310,7 @@ async def main():
         if not u:
             await start_registration(message, state)
             return
-        await send_profile(message, u, with_actions=False)
+        await send_profile(message, u, with_actions=False, lang=get_language(message.from_user.id))
         await message.answer(
             "Profilingizni tahrirlash:",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
