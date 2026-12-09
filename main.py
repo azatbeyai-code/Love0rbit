@@ -1321,115 +1321,128 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["profile"]))
     async def my_profile(message: Message, state: FSMContext):
-        u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
+        uid = message.from_user.id
+        lang = get_language(uid)
+        u = one("SELECT * FROM users WHERE id=?", (uid,))
         if not u:
             await start_registration(message, state)
             return
-        await send_profile(message, u, with_actions=False, lang=get_language(message.from_user.id))
+        await send_profile(message, u, with_actions=False, lang=lang)
         await message.answer(
-            "Profilingizni tahrirlash:",
+            tr(lang, "profile_edit_title"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="✏️ Ism", callback_data="profile_edit:name"),
-                 InlineKeyboardButton(text="🎂 Yosh", callback_data="profile_edit:age")],
-                [InlineKeyboardButton(text="📍 Shahar", callback_data="profile_edit:city"),
-                 InlineKeyboardButton(text="📝 Tavsif", callback_data="profile_edit:bio")],
-                [InlineKeyboardButton(text="🖼 Suratni almashtirish", callback_data="profile_edit:photo")],
+                [InlineKeyboardButton(text=tr(lang, "edit_name_button"), callback_data="profile_edit:name"),
+                 InlineKeyboardButton(text=tr(lang, "edit_age_button"), callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text=tr(lang, "edit_city_button"), callback_data="profile_edit:city"),
+                 InlineKeyboardButton(text=tr(lang, "edit_bio_button"), callback_data="profile_edit:bio")],
+                [InlineKeyboardButton(text=tr(lang, "edit_photo_button"), callback_data="profile_edit:photo")],
             ])
         )
 
     @dp.callback_query(F.data.startswith("profile_edit:"))
     async def profile_edit_start(call: CallbackQuery, state: FSMContext):
         field = call.data.split(":", 1)[1]
-        prompts = {
-            "name": ("Ismingizni kiriting (2–30 belgi):", ProfileEdit.name),
-            "age": ("Yoshingizni kiriting (18–99):", ProfileEdit.age),
-            "city": ("Shahar nomini kiriting (2–50 belgi):", ProfileEdit.city),
-            "bio": ("O‘zingiz haqingizda yozing (10–300 belgi):", ProfileEdit.bio),
-            "photo": ("Yangi profil suratingizni yuboring. Olib tashlash uchun /removephoto yozing:", ProfileEdit.photo),
+        lang = get_language(call.from_user.id)
+        prompt_keys = {
+            "name": ("edit_name_prompt", ProfileEdit.name),
+            "age": ("edit_age_prompt", ProfileEdit.age),
+            "city": ("edit_city_prompt", ProfileEdit.city),
+            "bio": ("edit_bio_prompt", ProfileEdit.bio),
+            "photo": ("edit_photo_prompt", ProfileEdit.photo),
         }
-        if field not in prompts:
+        if field not in prompt_keys:
             await call.answer("Noma’lum bo‘lim.", show_alert=True)
             return
-        prompt, next_state = prompts[field]
+        prompt_key, next_state = prompt_keys[field]
         await state.set_state(next_state)
-        await call.message.answer(prompt + "\nBekor qilish: /cancel")
+        cancel_text = {"uz":"Bekor qilish","ru":"Отмена","en":"Cancel"}[lang]
+        await call.message.answer(tr(lang, prompt_key) + f"\n{cancel_text}: /cancel")
         await call.answer()
 
     @dp.message(ProfileEdit.name)
     async def profile_edit_name(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         value = (message.text or "").strip()
         if not 2 <= len(value) <= 30:
-            await message.answer("Ism 2–30 belgi bo‘lishi kerak.")
+            await message.answer(tr(lang, "edit_name_invalid"))
             return
         run("UPDATE users SET name=? WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Ismingiz yangilandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_updated_name"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.age)
     async def profile_edit_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         try:
             value = int(message.text or "")
         except ValueError:
-            await message.answer("Yoshni raqam bilan kiriting.")
+            await message.answer(tr(lang, "edit_age_invalid"))
             return
         if not 18 <= value <= 99:
-            await message.answer("LoveOrbit faqat 18+ foydalanuvchilar uchun. Yosh 18–99 bo‘lsin.")
+            await message.answer(tr(lang, "age_range"))
             return
         run("UPDATE users SET age=? WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Yoshingiz yangilandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_updated_age"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.city)
     async def profile_edit_city(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         value = (message.text or "").strip()
         if not 2 <= len(value) <= 50:
-            await message.answer("Shahar nomi 2–50 belgi bo‘lishi kerak.")
+            await message.answer(tr(lang, "edit_city_invalid"))
             return
         run("UPDATE users SET city=? WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Shahringiz yangilandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_updated_city"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
         photo = message.photo[-1]
+        lang = get_language(message.from_user.id)
         await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
         run("UPDATE users SET photo_id=? WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Profil surati yangilandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_updated_photo"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, Command("removephoto"))
     async def profile_remove_photo(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         run("UPDATE users SET photo_id=NULL WHERE id=?", (message.from_user.id,))
         await state.clear()
-        await message.answer("Profil surat olib tashlandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_removed_photo"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
-        await message.answer("Iltimos, rasm yuboring yoki /removephoto buyrug‘ini yozing.")
+        lang = get_language(message.from_user.id)
+        await message.answer(tr(lang, "photo_invalid"))
 
     @dp.message(ProfileEdit.bio)
     async def profile_edit_bio(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         value = (message.text or "").strip()
         if not 10 <= len(value) <= 300:
-            await message.answer("Tavsif 10–300 belgi bo‘lishi kerak.")
+            await message.answer(tr(lang, "edit_bio_invalid"))
             return
         run("UPDATE users SET bio=? WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Tavsifingiz yangilandi.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_updated_bio"), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
+        lang = get_language(message.from_user.id)
         run("UPDATE users SET active=0 WHERE id=?", (message.from_user.id,))
-        await message.answer("Profilingiz boshqalarga ko‘rinmaydi. Qayta faollashtirish uchun /show yozing.")
+        await message.answer(tr(lang, "profile_hidden"))
 
     @dp.message(Command("show"))
     async def show_profile(message: Message):
+        lang = get_language(message.from_user.id)
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
-            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            await message.answer(tr(lang, "banned"))
             return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
-        await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
+        await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang))
 
     async def purge_user_account(uid: int):
         archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=?", (uid,))
