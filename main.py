@@ -1053,6 +1053,7 @@ async def main():
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
+                [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
             ])
         )
 
@@ -1068,8 +1069,33 @@ async def main():
         elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
-            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
-            await call.message.answer(f"📊 Jami: {total}\nFaol: {active}\nO‘zaro matchlar: {matches_count}")
+            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<b.liked")["n"]
+            today = datetime.now(timezone.utc).date().isoformat()
+            new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
+            registered_today = one("SELECT COUNT(*) n FROM users WHERE substr(registered_at,1,10)=?", (today,))["n"]
+            await call.message.answer(
+                f"📊 <b>LoveOrbit statistikasi</b>\nJami kirganlar: {total}\nFaol profillar: {active}\n"
+                f"Bugun yangi kirganlar: {new_today}\nBugun ro‘yxatdan o‘tganlar: {registered_today}\n"
+                f"O‘zaro matchlar: {matches_count}"
+            )
+        elif action == "users":
+            rows = all_rows("SELECT id,name,age,city,first_seen_at,registered_at,banned FROM users ORDER BY first_seen_at DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Hozircha foydalanuvchilar yo‘q.")
+            for row in rows:
+                status = "🚫 Bloklangan" if row["banned"] else ("✅ Ro‘yxatdan o‘tgan" if row["registered_at"] else "🕓 Ro‘yxatdan o‘tmagan")
+                joined = escape(str(row["first_seen_at"] or "—"))
+                registered = escape(str(row["registered_at"] or "—"))
+                name = escape(str(row["name"] or "Noma’lum"))
+                await call.message.answer(
+                    f"👤 <b>{name}</b> · {row['age'] or '—'}\nID: <code>{row['id']}</code>\n"
+                    f"Shahar: {escape(str(row['city'] or '—'))}\nHolat: {status}\n"
+                    f"Birinchi kirish: <code>{joined}</code>\nRo‘yxatdan o‘tish: <code>{registered}</code>",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="⛔ Ban" if not row["banned"] else "♻️ Unban",
+                                             callback_data=f"admin:ban:{row['id']}" if not row["banned"] else f"admin:unban:{row['id']}")
+                    ]])
+                )
         elif action == "banned":
             rows = all_rows("SELECT id,name FROM users WHERE banned=1 ORDER BY id DESC LIMIT 20")
             if not rows:
