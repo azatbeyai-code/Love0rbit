@@ -575,6 +575,8 @@ class ReportFlow(StatesGroup):
 class ProfileEdit(StatesGroup):
     name = State()
     age = State()
+    gender = State()
+    looking_for = State()
     city = State()
     bio = State()
     photo = State()
@@ -1421,6 +1423,8 @@ async def main():
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text=tr(lang, "edit_name_button"), callback_data="profile_edit:name"),
                  InlineKeyboardButton(text=tr(lang, "edit_age_button"), callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text=tr(lang, "edit_gender_button"), callback_data="profile_edit:gender"),
+                 InlineKeyboardButton(text=tr(lang, "edit_preference_button"), callback_data="profile_edit:looking_for")],
                 [InlineKeyboardButton(text=tr(lang, "edit_city_button"), callback_data="profile_edit:city"),
                  InlineKeyboardButton(text=tr(lang, "edit_bio_button"), callback_data="profile_edit:bio")],
                 [InlineKeyboardButton(text=tr(lang, "edit_photo_button"), callback_data="profile_edit:photo")],
@@ -1431,6 +1435,24 @@ async def main():
     async def profile_edit_start(call: CallbackQuery, state: FSMContext):
         field = call.data.split(":", 1)[1]
         lang = get_language(call.from_user.id)
+        if field == "gender":
+            male, female = gender_choices(lang)
+            await state.set_state(ProfileEdit.gender)
+            await call.message.answer(tr(lang, "edit_gender_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
+        if field == "looking_for":
+            male, female, any_choice = preference_choices(lang)
+            await state.set_state(ProfileEdit.looking_for)
+            await call.message.answer(tr(lang, "edit_preference_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)], [KeyboardButton(text=any_choice)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
         prompt_keys = {
             "name": ("edit_name_prompt", ProfileEdit.name),
             "age": ("edit_age_prompt", ProfileEdit.age),
@@ -1470,6 +1492,28 @@ async def main():
             await message.answer(tr(lang, "age_range"))
             return
         run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+
+    @dp.message(ProfileEdit.gender)
+    async def profile_edit_gender(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = gender_from_label(lang, (message.text or "").strip())
+        if not value:
+            await message.answer(tr(lang, "gender_invalid"))
+            return
+        run("UPDATE users SET gender=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+
+    @dp.message(ProfileEdit.looking_for)
+    async def profile_edit_preference(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = preference_from_label(lang, (message.text or "").strip())
+        if value is None:
+            await message.answer(tr(lang, "preference_invalid"))
+            return
+        run("UPDATE users SET looking_for=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
         await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
