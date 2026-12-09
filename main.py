@@ -1,8 +1,10 @@
 import asyncio
 import json
+import logging
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from html import escape
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
@@ -13,13 +15,18 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
-    InlineKeyboardMarkup, InlineKeyboardButton
+    InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 )
 from dotenv import load_dotenv
 
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
+PREMIUM_PRICE_STARS = max(1, int(os.getenv("PREMIUM_PRICE_STARS", "100")))
+PREMIUM_DAYS = max(1, int(os.getenv("PREMIUM_DAYS", "30")))
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
+PRIVACY_URL = os.getenv("PRIVACY_URL", "")
+TERMS_URL = os.getenv("TERMS_URL", "")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "5194191346").split(",") if x.strip().isdigit()}
 
 if not TOKEN:
@@ -39,7 +46,9 @@ CREATE TABLE IF NOT EXISTS users (
  max_age INTEGER NOT NULL DEFAULT 99,
  search_city TEXT NOT NULL DEFAULT '',
  banned INTEGER NOT NULL DEFAULT 0,
- banned_reason TEXT NOT NULL DEFAULT ''
+ banned_reason TEXT NOT NULL DEFAULT '',
+ language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
+ premium_until TEXT, last_seen TEXT
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -61,6 +70,15 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE TABLE IF NOT EXISTS fsm_data (
  storage_key TEXT PRIMARY KEY, state TEXT, data TEXT NOT NULL DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS payments (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+ telegram_charge_id TEXT NOT NULL UNIQUE, provider_charge_id TEXT,
+ amount INTEGER NOT NULL, currency TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rate_limits (
+ user_id INTEGER NOT NULL, action TEXT NOT NULL, window_start TEXT NOT NULL,
+ count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, action)
+);
 """)
 db.commit()
 
@@ -71,6 +89,10 @@ for column, definition in (
     ("search_city", "TEXT NOT NULL DEFAULT ''"),
     ("banned", "INTEGER NOT NULL DEFAULT 0"),
     ("banned_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("language", "TEXT NOT NULL DEFAULT 'uz'"),
+    ("consent_at", "TEXT"),
+    ("premium_until", "TEXT"),
+    ("last_seen", "TEXT"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -139,6 +161,35 @@ class SQLiteFSMStorage(BaseStorage):
             (storage_key, encoded))
 
 
+def allow_action(user_id: int, action: str, limit: int, seconds: int) -> bool:
+    now = datetime.now(timezone.utc)
+    row = one("SELECT window_start,count FROM rate_limits WHERE user_id=? AND action=?", (user_id, action))
+    if not row:
+        run("INSERT INTO rate_limits(user_id,action,window_start,count) VALUES(?,?,?,1)", (user_id, action, now.isoformat()))
+        return True
+    try:
+        started = datetime.fromisoformat(row["window_start"])
+    except (TypeError, ValueError):
+        started = now - timedelta(seconds=seconds + 1)
+    if (now - started).total_seconds() >= seconds:
+        run("UPDATE rate_limits SET window_start=?,count=1 WHERE user_id=? AND action=?", (now.isoformat(), user_id, action))
+        return True
+    if row["count"] >= limit:
+        return False
+    run("UPDATE rate_limits SET count=count+1 WHERE user_id=? AND action=?", (user_id, action))
+    return True
+
+
+def is_premium(user_id: int) -> bool:
+    row = one("SELECT premium_until FROM users WHERE id=?", (user_id,))
+    if not row or not row["premium_until"]:
+        return False
+    try:
+        return datetime.fromisoformat(row["premium_until"]) > datetime.now(timezone.utc)
+    except ValueError:
+        return False
+
+
 def main_menu():
     return ReplyKeyboardMarkup(
         keyboard=[
@@ -179,6 +230,10 @@ class ProfileEdit(StatesGroup):
     photo = State()
 
 
+class AdminBroadcast(StatesGroup):
+    message = State()
+
+
 class FilterEdit(StatesGroup):
     min_age = State()
     max_age = State()
@@ -187,9 +242,9 @@ class FilterEdit(StatesGroup):
 
 def profile_text(u):
     return (
-        f"👤 <b>{u['name']}</b>, {u['age']}\n"
-        f"📍 {u['city']}\n"
-        f"📝 {u['bio'] or 'Tavsif kiritilmagan'}"
+        f"👤 <b>{escape(str(u['name'] or ''))}</b>, {u['age']}\n"
+        f"📍 {escape(str(u['city'] or ''))}\n"
+        f"📝 {escape(str(u['bio'] or 'Tavsif kiritilmagan'))}"
     )
 
 
@@ -270,10 +325,28 @@ async def main():
         if u and u["banned"]:
             await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
             return
+        if u and not u["consent_at"]:
+            await message.answer("Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Roziman", callback_data="consent:accept")
+            ]]))
+            return
         if u:
+            run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
             await message.answer("💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", reply_markup=main_menu())
         else:
-            await start_registration(message, state)
+            await message.answer("💞 Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Roziman va davom etaman", callback_data="consent:accept")
+            ]]))
+
+    @dp.callback_query(F.data == "consent:accept")
+    async def accept_consent(call: CallbackQuery, state: FSMContext):
+        uid = call.from_user.id
+        run("UPDATE users SET consent_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), uid))
+        await call.answer("Rozilik saqlandi")
+        if one("SELECT id FROM users WHERE id=?", (uid,)):
+            await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu())
+        else:
+            await start_registration(call.message, state)
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -531,12 +604,21 @@ async def main():
         if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND age>=18", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
-        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0", (uid,)):
+        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (uid,)):
             await call.answer("Avval profilingizni faollashtiring.", show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
             await call.answer("Bu profil bilan aloqa cheklangan.", show_alert=True)
             return
+        if not allow_action(uid, "like", 30, 60):
+            await call.answer("Juda tez Like yuboryapsiz. Biroz kuting.", show_alert=True)
+            return
+        if not is_premium(uid):
+            today = datetime.now(timezone.utc).date().isoformat()
+            used = one("SELECT COUNT(*) n FROM likes WHERE liker=? AND substr(created_at,1,10)=?", (uid, today))["n"]
+            if used >= 20:
+                await call.answer("Kunlik 20 ta Like limiti tugadi. Premium orqali cheksiz Like oling.", show_alert=True)
+                return
         run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
             (uid, target, datetime.now(timezone.utc).isoformat()))
         await call.answer("Like yuborildi ❤️")
@@ -649,6 +731,14 @@ async def main():
     async def report_reason(message: Message, state: FSMContext):
         data = await state.get_data()
         target = data["report_target"]
+        if not allow_action(message.from_user.id, "report", 5, 86400):
+            await state.clear()
+            await message.answer("Bir kunda ko‘pi bilan 5 ta shikoyat yuborish mumkin.")
+            return
+        if target == message.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await state.clear()
+            await message.answer("Shikoyat qilinadigan profil topilmadi.")
+            return
         run("INSERT INTO reports(reporter,reported,reason,created_at) VALUES(?,?,?,?)",
             (message.from_user.id, target, (message.text or "Matnli izoh yo‘q")[:500], datetime.now(timezone.utc).isoformat()))
         for admin in ADMIN_IDS:
