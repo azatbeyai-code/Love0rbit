@@ -902,10 +902,11 @@ async def main():
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
@@ -920,10 +921,11 @@ async def main():
         photo_id = photo.file_id
         await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
