@@ -1182,7 +1182,7 @@ async def main():
         if mutual:
             await call.message.answer(tr(get_language(uid), "like_match"))
             try:
-                await bot.send_message(target, "🎉 Sizda yangi o‘zaro match bor! ❤️ Suhbatlar bo‘limiga kiring.")
+                await bot.send_message(target, tr(get_language(target), "like_match"))
             except Exception:
                 pass
         await show_next(call.message, uid)
@@ -1280,7 +1280,7 @@ async def main():
             await message.answer(tr(get_language(message.from_user.id), "chat_rate_limit"))
             return
         try:
-            await bot.send_message(target, "💌 <b>Sizga yangi xabar:</b>")
+            await bot.send_message(target, tr(get_language(target), "new_chat_message"))
             await bot.copy_message(target, message.chat.id, message.message_id)
             await message.answer(tr(get_language(message.from_user.id), "chat_sent"))
         except Exception:
@@ -1797,9 +1797,9 @@ async def main():
             return
         try:
             if message.content_type == "text":
-                await bot.send_message(ticket["user_id"], f"💬 <b>Love0rbit yordam xizmati:</b>\n{escape(message.text or '')}")
+                await bot.send_message(ticket["user_id"], tr(get_language(ticket["user_id"]), "support_reply_title") + f"\n{escape(message.text or '')}")
             else:
-                await bot.send_message(ticket["user_id"], "💬 <b>Love0rbit yordam xizmatidan javob:</b>")
+                await bot.send_message(ticket["user_id"], tr(get_language(ticket["user_id"]), "support_reply_media_title"))
                 await bot.copy_message(ticket["user_id"], message.chat.id, message.message_id)
             reply_text = (message.text or message.caption or f"[{message.content_type}]")[:3000]
             run("UPDATE support_tickets SET status='answered',admin_id=?,reply=?,replied_at=? WHERE id=?",
