@@ -57,6 +57,10 @@ FadeHost start command: `python main.py`.
 5. Test Telegram Stars checkout with a real test purchase before advertising Premium.
 6. Check FadeHost logs, memory/disk usage and Telegram polling after deployment.
 
+## Google Drive setup guide
+
+See [GOOGLE_DRIVE_SETUP.md](GOOGLE_DRIVE_SETUP.md) for the OAuth steps, FadeHost environment variables, connection check and iCloud comparison.
+
 ## Private Google Drive media archive
 
 The archive is optional and disabled by default. To enable it, create a Google Cloud project, enable the Google Drive API, create an OAuth client for a user account, and obtain an offline refresh token with the `drive.file` scope. Put the client ID, client secret, refresh token, and `MEDIA_ARCHIVE_ENABLED=true` into FadeHost environment variables only; never commit them to GitHub. A user OAuth token stores the files in the authorized Google account's Drive quota. Do not use a service account if you expect files to belong to your personal My Drive.
