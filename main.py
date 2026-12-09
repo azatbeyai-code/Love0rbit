@@ -1048,10 +1048,12 @@ async def main():
         if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
             await message.answer("Avval /start orqali ro‘yxatdan o‘ting.")
             return
-        expiry = one("SELECT premium_until FROM users WHERE id=?", (uid,))["premium_until"]
+        premium_row = one("SELECT premium_until,incognito FROM users WHERE id=?", (uid,))
+        expiry = premium_row["premium_until"]
         status = "Faol" if is_premium(uid) else "Faol emas"
+        incognito_status = "Yoqilgan" if premium_row["incognito"] and is_premium(uid) else "O‘chiq"
         await message.answer(
-            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\n\n"
+            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\nIncognito: {incognito_status}\n\n"
             f"Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.\n"
             f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
             "To‘lov Telegram Stars orqali amalga oshiriladi.",
@@ -1446,6 +1448,8 @@ async def main():
 
     @dp.message(SupportFlow.message)
     async def support_submit(message: Message, state: FSMContext):
+        if message.text and message.text.startswith("/"):
+            return
         uid = message.from_user.id
         if not allow_action(uid, "support", 3, 3600):
             await state.clear()
@@ -1665,6 +1669,8 @@ async def main():
 
     @dp.message(AdminSupportReply.message)
     async def admin_support_reply(message: Message, state: FSMContext):
+        if message.text and message.text.startswith("/"):
+            return
         if message.from_user.id not in ADMIN_IDS:
             await state.clear()
             return
