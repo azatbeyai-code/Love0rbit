@@ -688,20 +688,20 @@ async def main():
         run("INSERT INTO users(id,created_at,consent_at,last_seen) VALUES(?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET consent_at=excluded.consent_at,last_seen=excluded.last_seen",
             (uid, now, now, now))
-        await call.answer("Rozilik saqlandi")
+        await call.answer(tr(get_language(call.from_user.id), "consent_saved"))
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
         if MEDIA_ARCHIVE_ACTIVE:
             lang = get_language(uid)
             await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
         elif profile and profile["name"]:
-            await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
+            await call.message.answer(tr(get_language(uid), "consent_registered"), reply_markup=main_menu(get_language(uid)))
         else:
             await start_registration(call.message, state)
 
     @dp.message(Command("media_consent"))
     async def media_consent_menu(message: Message):
         if not MEDIA_ARCHIVE_ACTIVE:
-            await message.answer("Google Drive media arxivi hozir sozlanmagan yoki o‘chiq.")
+            await message.answer(tr(get_language(message.from_user.id), "media_archive_off"))
             return
         lang = get_language(message.from_user.id)
         await message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
@@ -709,11 +709,11 @@ async def main():
     @dp.callback_query(F.data.startswith("media_consent:"))
     async def media_consent_set(call: CallbackQuery, state: FSMContext):
         if not one("SELECT id FROM users WHERE id=? AND banned=0", (call.from_user.id,)):
-            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "media_consent_register"), show_alert=True)
             return
         choice = call.data.split(":", 1)[1]
         if choice not in {"yes", "no"}:
-            await call.answer("Noto‘g‘ri tanlov.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "media_choice_invalid"), show_alert=True)
             return
         uid = call.from_user.id
         now = datetime.now(timezone.utc).isoformat()
@@ -735,10 +735,10 @@ async def main():
                 except Exception:
                     logging.exception("Drive deletion failed after media consent revocation: %s", item["id"])
                     run("UPDATE media_archive SET status='pending_delete' WHERE id=?", (item["id"],))
-        await call.answer("Rozilik saqlandi. " + ("Oldingi arxiv fayllari o‘chirildi yoki o‘chirish navbatiga qo‘yildi." if choice == "no" else ""))
+        await call.answer(tr(get_language(uid), "media_choice_saved_deleted" if choice == "no" else "consent_saved"))
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
         if profile and profile["name"]:
-            await call.message.answer("Tanlovingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
+            await call.message.answer(tr(get_language(uid), "media_choice_saved"), reply_markup=main_menu(get_language(uid)))
         else:
             await start_registration(call.message, state)
 
@@ -921,14 +921,14 @@ async def main():
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         if not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid)):
-            await call.answer("Bu Like endi mavjud emas.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "incoming_like_missing"), show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
-            await call.answer("Bu profilga kirish cheklangan.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "incoming_like_blocked"), show_alert=True)
             return
         u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
         if not u:
-            await call.answer("Profil mavjud emas.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "profile_missing"), show_alert=True)
             return
         await send_profile(call.message, u, lang=get_language(call.from_user.id))
         await call.answer()
@@ -1192,7 +1192,7 @@ async def main():
     async def skip(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         if target == call.from_user.id or not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
-            await call.answer("Bu anketa mavjud emas.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "like_invalid"), show_alert=True)
             return
         run("INSERT OR IGNORE INTO skips(skipper,skipped) VALUES(?,?)", (call.from_user.id, target))
         await call.answer(tr(get_language(call.from_user.id), "skip_done"))
@@ -1205,7 +1205,7 @@ async def main():
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (call.from_user.id, target, target, call.from_user.id))
         if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
-            await call.answer("Match topilmadi.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "match_missing"), show_alert=True)
             return
         await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
         await call.answer()
@@ -1291,7 +1291,7 @@ async def main():
     async def block_user(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         if target == call.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
-            await call.answer("Noto‘g‘ri profil.", show_alert=True)
+            await call.answer(tr(get_language(call.from_user.id), "block_invalid"), show_alert=True)
             return
         run("INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)", (call.from_user.id, target))
         run("DELETE FROM likes WHERE (liker=? AND liked=?) OR (liker=? AND liked=?)", (call.from_user.id,target,target,call.from_user.id))
@@ -1506,7 +1506,7 @@ async def main():
         uid = message.from_user.id
         profile = one("SELECT * FROM users WHERE id=?", (uid,))
         if not profile:
-            await message.answer("Sizda saqlangan profil topilmadi.")
+            await message.answer(tr(get_language(uid), "mydata_missing"))
             return
         payload = {
             "profile": dict(profile),
@@ -1840,7 +1840,7 @@ async def main():
     async def fallback(message: Message):
         if message.text and message.text.startswith("/"):
             return
-        await message.answer("Menyudan kerakli bo‘limni tanlang yoki /start buyrug‘ini yuboring.", reply_markup=main_menu())
+        await message.answer(tr(get_language(message.from_user.id), "fallback"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.errors()
     async def global_error_handler(event):
