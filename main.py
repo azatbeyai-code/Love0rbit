@@ -861,7 +861,7 @@ async def main():
         if profile and profile["name"]:
             await call.message.answer(tr(get_language(uid), "media_choice_saved"), reply_markup=main_menu(get_language(uid), uid))
         else:
-            await start_registration(call.message, state)
+            await start_registration(call.message, state, call.from_user.id)
 
     @dp.message(Command("lang"))
     async def language_menu(message: Message):
@@ -1574,7 +1574,6 @@ async def main():
             return
         prompt_key, next_state = prompt_keys[field]
         await state.set_state(next_state)
-        cancel_text = {"uz":"Bekor qilish","ru":"Отмена","en":"Cancel"}[lang]
         await call.message.answer(
             tr(lang, prompt_key),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
