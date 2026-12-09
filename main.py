@@ -1210,11 +1210,12 @@ async def main():
           WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
           ORDER BY u.name""", (uid, uid, uid, uid))
+        lang = get_language(uid)
         if not rows:
-            await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
+            await message.answer(tr(lang, "chat_no_match"))
             return
         buttons = [[InlineKeyboardButton(text=f"{u['name']} ({u['age']})", callback_data=f"chat:{u['id']}")] for u in rows]
-        await message.answer("Kimga yozmoqchisiz?", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+        await message.answer(tr(lang, "chat_choose"), reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
     @dp.callback_query(F.data.startswith("chat:"))
     async def choose_chat(call: CallbackQuery, state: FSMContext):
@@ -1224,19 +1225,21 @@ async def main():
         target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (uid, target, target, uid))
+        lang = get_language(uid)
         if not mutual or not target_user or blocked:
-            await call.answer("Faqat o‘zaro match bilan yozishish mumkin.", show_alert=True)
+            await call.answer(tr(lang, "chat_mutual_required"), show_alert=True)
             return
         await state.set_state(ChatFlow.chatting)
         await state.update_data(chat_target=target)
         u = one("SELECT name FROM users WHERE id=?", (target,))
-        await call.message.answer(f"💬 {u['name']} bilan maxfiy suhbat. Xabarlaringiz bot orqali yetkaziladi. To‘xtatish: /stopchat")
+        await call.message.answer(tr(lang, "chat_intro", name=escape(str(u["name"]))))
         await call.answer()
 
     @dp.message(Command("stopchat"))
     async def stop_chat(message: Message, state: FSMContext):
         await state.clear()
-        await message.answer("Suhbat rejimi tugadi.", reply_markup=main_menu())
+        lang = get_language(message.from_user.id)
+        await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang))
 
     @dp.message(ChatFlow.chatting)
     async def relay_chat(message: Message, state: FSMContext):
@@ -1248,15 +1251,15 @@ async def main():
         if message.text and message.text.startswith("/"):
             return
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
-            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            await message.answer(tr(get_language(message.from_user.id), "banned"))
             await state.clear()
             return
         if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
-            await message.answer("Bu profil hozir mavjud emas.")
+            await message.answer(tr(get_language(message.from_user.id), "chat_target_missing"))
             await state.clear()
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (message.from_user.id, target, target, message.from_user.id)):
-            await message.answer("Bu foydalanuvchi bilan aloqa cheklangan.")
+            await message.answer(tr(get_language(message.from_user.id), "chat_blocked"))
             await state.clear()
             return
         media = message_media_info(message)
@@ -1266,14 +1269,14 @@ async def main():
                 peer_id=target,
             )
         if not allow_action(message.from_user.id, "chat", 15, 60):
-            await message.answer("Xabar yuborish tezligi cheklangan. Bir daqiqadan so‘ng urinib ko‘ring.")
+            await message.answer(tr(get_language(message.from_user.id), "chat_rate_limit"))
             return
         try:
             await bot.send_message(target, "💌 <b>Sizga yangi xabar:</b>")
             await bot.copy_message(target, message.chat.id, message.message_id)
-            await message.answer("Yuborildi ✓")
+            await message.answer(tr(get_language(message.from_user.id), "chat_sent"))
         except Exception:
-            await message.answer("Xabar yetkazilmadi. Foydalanuvchi botni bloklagan bo‘lishi mumkin.")
+            await message.answer(tr(get_language(message.from_user.id), "chat_failed"))
 
     @dp.callback_query(F.data.startswith("block:"))
     async def block_user(call: CallbackQuery):
@@ -1291,7 +1294,7 @@ async def main():
         target = int(call.data.split(":")[1])
         await state.set_state(ReportFlow.reason)
         await state.update_data(report_target=target)
-        await call.message.answer("Shikoyat sababini yozing (yoki /cancel):")
+        await call.message.answer(tr(get_language(call.from_user.id), "report_prompt"))
         await call.answer()
 
     @dp.message(ReportFlow.reason)
@@ -1300,11 +1303,11 @@ async def main():
         target = data["report_target"]
         if not allow_action(message.from_user.id, "report", 5, 86400):
             await state.clear()
-            await message.answer("Bir kunda ko‘pi bilan 5 ta shikoyat yuborish mumkin.")
+            await message.answer(tr(get_language(message.from_user.id), "report_limit"))
             return
         if target == message.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
             await state.clear()
-            await message.answer("Shikoyat qilinadigan profil topilmadi.")
+            await message.answer(tr(get_language(message.from_user.id), "report_not_found"))
             return
         run("INSERT INTO reports(reporter,reported,reason,created_at) VALUES(?,?,?,?)",
             (message.from_user.id, target, (message.text or "Matnli izoh yo‘q")[:500], datetime.now(timezone.utc).isoformat()))
@@ -1314,7 +1317,7 @@ async def main():
             except Exception:
                 pass
         await state.clear()
-        await message.answer("Shikoyatingiz moderatorlarga yuborildi. Rahmat.")
+        await message.answer(tr(get_language(message.from_user.id), "report_sent"))
 
     @dp.message(F.text.in_(MENU_TEXTS["profile"]))
     async def my_profile(message: Message, state: FSMContext):
@@ -1510,25 +1513,29 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
+        lang = get_language(message.from_user.id)
+        commands = {
+            "uz": "\\n\\n/start — boshlash\\n/show — profilni qayta ko‘rsatish\\n/stopchat — suhbatdan chiqish\\n/support — administratorga murojaat\\n/mydata — ma’lumotlarim nusxasi\\n/cancel — amalni bekor qilish",
+            "ru": "\\n\\n/start — начать\\n/show — показать анкету\\n/stopchat — завершить чат\\n/support — написать администратору\\n/mydata — мои данные\\n/cancel — отменить",
+            "en": "\\n\\n/start — start\\n/show — show profile\\n/stopchat — end chat\\n/support — contact admin\\n/mydata — my data\\n/cancel — cancel",
+        }
+        button = {"uz":"✉️ Administratorga yozish","ru":"✉️ Написать администратору","en":"✉️ Contact administrator"}[lang]
         await message.answer(
-            "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. "
-            "Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n"
-            "/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n"
-            "/support — administratorga murojaat\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
+            tr(lang, "help_text") + commands[lang],
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="✉️ Administratorga yozish", callback_data="support:start")
+                InlineKeyboardButton(text=button, callback_data="support:start")
             ]])
         )
 
     @dp.message(Command("support"))
     async def support_command(message: Message, state: FSMContext):
         await state.set_state(SupportFlow.message)
-        await message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+        await message.answer(tr(get_language(message.from_user.id), "support_prompt"))
 
     @dp.callback_query(F.data == "support:start")
     async def support_start(call: CallbackQuery, state: FSMContext):
         await state.set_state(SupportFlow.message)
-        await call.message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+        await call.message.answer(tr(get_language(call.from_user.id), "support_prompt"))
         await call.answer()
 
     @dp.message(SupportFlow.message)
@@ -1538,7 +1545,7 @@ async def main():
         uid = message.from_user.id
         if not allow_action(uid, "support", 3, 3600):
             await state.clear()
-            await message.answer("Bir soat ichida ko‘pi bilan 3 ta murojaat yuborishingiz mumkin.")
+            await message.answer(tr(get_language(uid), "support_limit"))
             return
         content = (message.text or message.caption or f"[{message.content_type}]").strip()[:3000]
         created = datetime.now(timezone.utc).isoformat()
@@ -1567,7 +1574,7 @@ async def main():
             except Exception:
                 logging.exception("Could not notify admin about support ticket %s", ticket_id)
         await state.clear()
-        await message.answer(f"✅ Murojaatingiz #{ticket_id} administratorga yuborildi. Javob shu bot orqali keladi.")
+        await message.answer(tr(get_language(uid), "support_sent", ticket_id=ticket_id))
 
     @dp.message(Command("drive_status"))
     async def drive_status(message: Message):
