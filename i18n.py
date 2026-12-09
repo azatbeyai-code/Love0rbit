@@ -360,6 +360,37 @@ TEXTS.update({
     "profile_deleted": {"uz": "Profilingiz va unga bog‘liq faol ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.", "ru": "Анкета и связанные активные данные удалены. Чтобы начать заново, отправьте /start.", "en": "Your profile and related active data were deleted. Send /start to begin again."},
 })
 
+TEXTS.update({
+    "premium_title": {"uz": "👑 <b>Love0rbit Premium</b>", "ru": "👑 <b>Love0rbit Premium</b>", "en": "👑 <b>Love0rbit Premium</b>"},
+    "premium_active": {"uz": "Faol", "ru": "Активен", "en": "Active"},
+    "premium_inactive": {"uz": "Faol emas", "ru": "Не активен", "en": "Inactive"},
+    "premium_incognito_on": {"uz": "Yoqilgan", "ru": "Включён", "en": "On"},
+    "premium_incognito_off": {"uz": "O‘chiq", "ru": "Выключен", "en": "Off"},
+    "premium_status_text": {
+        "uz": "Holat: {status}\nAmal qilish muddati: {expiry}\nIncognito: {incognito}\n\n",
+        "ru": "Статус: {status}\nСрок действия: {expiry}\nИнкогнито: {incognito}\n\n",
+        "en": "Status: {status}\nExpires: {expiry}\nIncognito: {incognito}\n\n",
+    },
+    "premium_features": {
+        "uz": "Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.",
+        "ru": "Возможности: безлимитные Like, Boost на 24 часа и режим инкогнито.",
+        "en": "Features: unlimited Likes, a 24-hour Boost and Incognito mode.",
+    },
+    "premium_price": {
+        "uz": "Narx: {price} Telegram Stars / {days} kun.\n\nTo‘lov Telegram Stars orqali amalga oshiriladi.",
+        "ru": "Цена: {price} Telegram Stars / {days} дней.\n\nОплата проходит через Telegram Stars.",
+        "en": "Price: {price} Telegram Stars / {days} days.\n\nPayment is processed with Telegram Stars.",
+    },
+    "premium_buy_button": {"uz": "⭐ {price} Stars — xarid qilish", "ru": "⭐ {price} Stars — купить", "en": "⭐ {price} Stars — purchase"},
+    "premium_boost_button": {"uz": "🚀 Profilni 24 soatga ko‘tarish", "ru": "🚀 Поднять анкету на 24 часа", "en": "🚀 Boost profile for 24 hours"},
+    "premium_incognito_button": {"uz": "🕶 Incognito rejimini yoqish/o‘chirish", "ru": "🕶 Включить/выключить инкогнито", "en": "🕶 Toggle Incognito mode"},
+    "premium_required": {"uz": "Bu imkoniyat Premium obunachilar uchun.", "ru": "Эта возможность доступна подписчикам Premium.", "en": "This feature is available to Premium members."},
+    "premium_incognito_required": {"uz": "Incognito rejimi Premium uchun.", "ru": "Режим инкогнито доступен в Premium.", "en": "Incognito mode is a Premium feature."},
+    "premium_boost_success": {"uz": "Profilingiz 24 soatga yuqoriga ko‘tarildi!", "ru": "Ваша анкета поднята на 24 часа!", "en": "Your profile has been boosted for 24 hours!"},
+    "premium_incognito_enabled": {"uz": "🕶 Profilingiz Premium muddati davomida boshqalarga ko‘rinmaydi.", "ru": "🕶 Ваша анкета будет скрыта на время действия Premium.", "en": "🕶 Your profile will be hidden while Premium is active."},
+    "premium_incognito_disabled": {"uz": "Profilingiz qidiruvda yana ko‘rinadi.", "ru": "Ваша анкета снова видна в поиске.", "en": "Your profile is visible in discovery again."},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
