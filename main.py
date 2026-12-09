@@ -772,8 +772,7 @@ async def main():
     async def cancel(message: Message, state: FSMContext):
         await state.clear()
         lang = get_language(message.from_user.id)
-        cancel_text = {"uz":"Amal bekor qilindi.", "ru":"Действие отменено.", "en":"Action cancelled."}[lang]
-        await message.answer(cancel_text, reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang))
 
     @dp.message(Register.name)
     async def reg_name(message: Message, state: FSMContext):
@@ -1207,7 +1206,7 @@ async def main():
         if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
             await call.answer(tr(get_language(call.from_user.id), "match_missing"), show_alert=True)
             return
-        await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
+        await call.message.answer(tr(get_language(call.from_user.id), "open_match_hint", name=escape(str(u["name"]))))
         await call.answer()
 
     @dp.message(F.text.in_(MENU_TEXTS["chats"]))
@@ -1425,7 +1424,7 @@ async def main():
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
         lang = get_language(message.from_user.id)
-        await message.answer(tr(lang, "photo_invalid"))
+        await message.answer(tr(lang, "photo_edit_invalid"))
 
     @dp.message(ProfileEdit.bio)
     async def profile_edit_bio(message: Message, state: FSMContext):
@@ -1498,7 +1497,7 @@ async def main():
             await call.answer(tr(lang, "delete_missing"), show_alert=True)
             return
         await purge_user_account(uid)
-        await call.answer("Deleted")
+        await call.answer(tr(lang, "profile_deleted"))
         await call.message.answer(tr(lang, "profile_deleted"))
 
     @dp.message(Command("mydata"))
