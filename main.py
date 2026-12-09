@@ -251,9 +251,10 @@ async def archive_telegram_media(
         peer = one("SELECT media_consent FROM users WHERE id=? AND banned=0", (peer_id,))
         if not peer or not peer["media_consent"]:
             return False
-    if file_unique_id and one(
-        "SELECT id FROM media_archive WHERE user_id=? AND telegram_file_unique_id=? AND status='archived'",
-        (user_id, file_unique_id),
+    if one(
+        "SELECT id FROM media_archive WHERE user_id=? AND status='archived' "
+        "AND ((? != '' AND telegram_file_unique_id=?) OR telegram_file_id=?)",
+        (user_id, file_unique_id or "", file_unique_id or "", file_id),
     ):
         return True
     try:
@@ -586,6 +587,13 @@ async def main():
         now = datetime.now(timezone.utc).isoformat()
         run("UPDATE users SET media_consent=?,media_consent_decided_at=? WHERE id=?",
             (1 if choice == "yes" else 0, now, uid))
+        if choice == "yes":
+            current = one("SELECT photo_id FROM users WHERE id=?", (uid,))
+            if current and current["photo_id"]:
+                await archive_telegram_media(
+                    bot, uid, current["photo_id"], "", "profile", "photo",
+                    f"profile_{uid}_current.jpg", "image/jpeg",
+                )
         if choice == "no":
             old_media = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=? AND status='archived'", (uid,))
             for item in old_media:
