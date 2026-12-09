@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS users (
  first_seen_at TEXT, registered_at TEXT,
  language_selected INTEGER NOT NULL DEFAULT 0,
  media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT,
- incognito INTEGER NOT NULL DEFAULT 0
+ incognito INTEGER NOT NULL DEFAULT 0,
+ moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -165,6 +166,7 @@ for column, definition in (
     ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent_decided_at", "TEXT"),
     ("incognito", "INTEGER NOT NULL DEFAULT 0"),
+    ("moderation_status", "TEXT NOT NULL DEFAULT 'approved'"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
