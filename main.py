@@ -1414,10 +1414,8 @@ async def main():
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
 
-    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
-    async def delete_profile(message: Message):
-        uid = message.from_user.id
-        archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=? AND status='archived'", (uid,))
+    async def purge_user_account(uid: int):
+        archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=?", (uid,))
         for item in archived:
             try:
                 await drive_archive.delete(item["drive_file_id"])
@@ -1430,10 +1428,71 @@ async def main():
         run("DELETE FROM skips WHERE skipper=? OR skipped=?", (uid, uid))
         run("DELETE FROM blocks WHERE blocker=? OR blocked=?", (uid, uid))
         run("DELETE FROM reports WHERE reporter=? OR reported=?", (uid, uid))
+        run("DELETE FROM support_tickets WHERE user_id=?", (uid,))
         run("DELETE FROM payments WHERE user_id=?", (uid,))
         run("DELETE FROM rate_limits WHERE user_id=?", (uid,))
+        run("DELETE FROM media_archive_folders WHERE user_id=?", (uid,))
         run("DELETE FROM fsm_data WHERE storage_key LIKE ?", (f"%:{uid}:%",))
-        await message.answer("Profilingiz va unga bog‘liq ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
+
+    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
+    async def delete_profile(message: Message):
+        await message.answer(
+            "⚠️ Profilingiz, matchlaringiz, Like’laringiz va murojaatlaringiz o‘chiriladi. "
+            "Arxivlangan media ham Drive’dan o‘chiriladi; texnik xatoda admin qayta o‘chirish uchun navbatga qo‘yadi. "
+            "Davom etasizmi?",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🗑 Ha, profilimni o‘chirish", callback_data="delete:confirm")],
+                [InlineKeyboardButton(text="Bekor qilish", callback_data="delete:cancel")],
+            ])
+        )
+
+    @dp.callback_query(F.data == "delete:cancel")
+    async def delete_profile_cancel(call: CallbackQuery):
+        await call.answer("O‘chirish bekor qilindi.")
+        await call.message.answer("Profilingiz saqlab qolindi.", reply_markup=main_menu(get_language(call.from_user.id)))
+
+    @dp.callback_query(F.data == "delete:confirm")
+    async def delete_profile_confirm(call: CallbackQuery):
+        uid = call.from_user.id
+        if not one("SELECT id FROM users WHERE id=?", (uid,)):
+            await call.answer("Profil topilmadi.", show_alert=True)
+            return
+        await purge_user_account(uid)
+        await call.answer("Profil o‘chirildi.")
+        await call.message.answer("Profilingiz va unga bog‘liq faol ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
+
+    @dp.message(Command("mydata"))
+    async def export_my_data(message: Message):
+        uid = message.from_user.id
+        profile = one("SELECT * FROM users WHERE id=?", (uid,))
+        if not profile:
+            await message.answer("Sizda saqlangan profil topilmadi.")
+            return
+        payload = {
+            "profile": dict(profile),
+            "counts": {
+                "likes_sent": one("SELECT COUNT(*) n FROM likes WHERE liker=?", (uid,))["n"],
+                "likes_received": one("SELECT COUNT(*) n FROM likes WHERE liked=?", (uid,))["n"],
+                "matches": one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=?", (uid,))["n"],
+            },
+            "reports_submitted": [dict(row) for row in all_rows(
+                "SELECT id,reported,reason,created_at,status FROM reports WHERE reporter=? ORDER BY id", (uid,)
+            )],
+            "support_tickets": [dict(row) for row in all_rows(
+                "SELECT id,message,status,created_at,reply,replied_at FROM support_tickets WHERE user_id=? ORDER BY id", (uid,)
+            )],
+            "media_archive": [dict(row) for row in all_rows(
+                "SELECT category,media_type,filename,mime_type,file_size,created_at,status FROM media_archive WHERE user_id=? ORDER BY id", (uid,)
+            )],
+            "payments": [dict(row) for row in all_rows(
+                "SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id", (uid,)
+            )],
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+        await message.answer_document(
+            BufferedInputFile(content, filename=f"loveorbit_mydata_{uid}.json"),
+            caption="📄 LoveOrbit hisobingizda saqlangan ma’lumotlar nusxasi."
+        )
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
