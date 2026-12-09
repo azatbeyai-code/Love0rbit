@@ -519,6 +519,24 @@ TEXTS.update({
     },
 })
 
+TEXTS.update({
+    "new_chat_message": {
+        "uz": "💌 Sizga yangi xabar:",
+        "ru": "💌 Вам новое сообщение:",
+        "en": "💌 You have a new message:",
+    },
+    "support_reply_title": {
+        "uz": "💬 <b>Love0rbit yordam xizmati:</b>",
+        "ru": "💬 <b>Служба поддержки Love0rbit:</b>",
+        "en": "💬 <b>Love0rbit support:</b>",
+    },
+    "support_reply_media_title": {
+        "uz": "💬 <b>Love0rbit yordam xizmatidan javob:</b>",
+        "ru": "💬 <b>Ответ службы поддержки Love0rbit:</b>",
+        "en": "💬 <b>Reply from Love0rbit support:</b>",
+    },
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
