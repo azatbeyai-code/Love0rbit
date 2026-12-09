@@ -51,6 +51,11 @@ jobs:
               "VALUES(1002,'Candidate',24,'Ayol','Erkak','Tashkent','Candidate profile',1,?,?,1,?)",
               (now, now, future),
           )
+          main.run(
+              "INSERT INTO users(id,name,age,gender,looking_for,city,bio,active,created_at,consent_at,incognito,premium_until) "
+              "VALUES(1003,'Wrong preference',27,'Erkak','Ayol','Tashkent','Must not be shown',1,?,?,0,NULL)",
+              (now, now),
+          )
           assert main.find_next_candidate(1001) is None, "Active Premium Incognito profile must be hidden"
           main.run("UPDATE users SET incognito=0 WHERE id=1002")
           assert main.find_next_candidate(1001)["id"] == 1002, "Visible profile should be discoverable"
