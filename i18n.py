@@ -252,6 +252,20 @@ TEXTS = {
     },
 }
 
+TEXTS.update({
+    "profile_bio_missing": {
+        "uz": "Tavsif kiritilmagan",
+        "ru": "Описание не указано",
+        "en": "No description provided",
+    },
+    "profile_like": {"uz": "❤️ Like", "ru": "❤️ Нравится", "en": "❤️ Like"},
+    "profile_skip": {"uz": "➡️ O‘tkazish", "ru": "➡️ Пропустить", "en": "➡️ Skip"},
+    "profile_report": {"uz": "🚩 Shikoyat", "ru": "🚩 Пожаловаться", "en": "🚩 Report"},
+    "profile_block": {"uz": "⛔ Bloklash", "ru": "⛔ Заблокировать", "en": "⛔ Block"},
+    "profile_city_label": {"uz": "📍", "ru": "📍", "en": "📍"},
+    "profile_bio_label": {"uz": "📝", "ru": "📝", "en": "📝"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
