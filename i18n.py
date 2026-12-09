@@ -415,6 +415,19 @@ TEXTS.update({
     "payment_success": {"uz": "🎉 Premium faollashtirildi! Amal qilish muddati: {expiry}", "ru": "🎉 Premium активирован! Срок действия до: {expiry}", "en": "🎉 Premium activated! Expires: {expiry}"},
 })
 
+TEXTS.update({
+    "payment_invalid": {
+        "uz": "To‘lov ma’lumotlari noto‘g‘ri. Qayta urinib ko‘ring.",
+        "ru": "Данные платежа неверны. Попробуйте ещё раз.",
+        "en": "Payment details are invalid. Please try again.",
+    },
+    "payment_review": {
+        "uz": "To‘lov qabul qilindi, lekin obunani tekshirish uchun yordam xizmatiga murojaat qiling.",
+        "ru": "Платёж получен, но для проверки подписки обратитесь в поддержку.",
+        "en": "Payment was received, but please contact support to verify the subscription.",
+    },
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
