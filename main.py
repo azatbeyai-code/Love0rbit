@@ -176,6 +176,7 @@ class ProfileEdit(StatesGroup):
     age = State()
     city = State()
     bio = State()
+    photo = State()
 
 
 class FilterEdit(StatesGroup):
@@ -672,6 +673,7 @@ async def main():
                  InlineKeyboardButton(text="🎂 Yosh", callback_data="profile_edit:age")],
                 [InlineKeyboardButton(text="📍 Shahar", callback_data="profile_edit:city"),
                  InlineKeyboardButton(text="📝 Tavsif", callback_data="profile_edit:bio")],
+                [InlineKeyboardButton(text="🖼 Suratni almashtirish", callback_data="profile_edit:photo")],
             ])
         )
 
@@ -683,6 +685,7 @@ async def main():
             "age": ("Yoshingizni kiriting (18–99):", ProfileEdit.age),
             "city": ("Shahar nomini kiriting (2–50 belgi):", ProfileEdit.city),
             "bio": ("O‘zingiz haqingizda yozing (10–300 belgi):", ProfileEdit.bio),
+            "photo": ("Yangi profil suratingizni yuboring. Olib tashlash uchun /removephoto yozing:", ProfileEdit.photo),
         }
         if field not in prompts:
             await call.answer("Noma’lum bo‘lim.", show_alert=True)
@@ -726,6 +729,22 @@ async def main():
         await state.clear()
         await message.answer("✅ Shahringiz yangilandi.", reply_markup=main_menu())
 
+    @dp.message(ProfileEdit.photo, F.photo)
+    async def profile_edit_photo(message: Message, state: FSMContext):
+        run("UPDATE users SET photo_id=? WHERE id=?", (message.photo[-1].file_id, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Profil surati yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.photo, Command("removephoto"))
+    async def profile_remove_photo(message: Message, state: FSMContext):
+        run("UPDATE users SET photo_id=NULL WHERE id=?", (message.from_user.id,))
+        await state.clear()
+        await message.answer("Profil surat olib tashlandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.photo)
+    async def profile_photo_invalid(message: Message):
+        await message.answer("Iltimos, rasm yuboring yoki /removephoto buyrug‘ini yozing.")
+
     @dp.message(ProfileEdit.bio)
     async def profile_edit_bio(message: Message, state: FSMContext):
         value = (message.text or "").strip()
@@ -743,6 +762,9 @@ async def main():
 
     @dp.message(Command("show"))
     async def show_profile(message: Message):
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
 
