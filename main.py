@@ -32,6 +32,8 @@ SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "")
 TERMS_URL = os.getenv("TERMS_URL", "")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
+pending_restore: dict[int, bytes] = {}
+MAX_RESTORE_BYTES = 19 * 1024 * 1024
 MEDIA_ARCHIVE_ENABLED = os.getenv("MEDIA_ARCHIVE_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 MAX_ARCHIVE_MEDIA_BYTES = max(1024 * 1024, int(os.getenv("MAX_ARCHIVE_MEDIA_BYTES", str(19 * 1024 * 1024))))
 AUTO_BACKUP_ENABLED = os.getenv("AUTO_BACKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
@@ -195,6 +197,45 @@ def run(sql, args=()):
     cur = db.execute(sql, args)
     db.commit()
     return cur
+
+
+def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
+    """Reject corrupt or structurally unsafe SQLite backups before restoring."""
+    if not content or len(content) > MAX_RESTORE_BYTES:
+        return False, "Backup file is empty or exceeds the supported size limit."
+    candidate = sqlite3.connect(":memory:")
+    try:
+        candidate.deserialize(content)
+        integrity = candidate.execute("PRAGMA integrity_check").fetchone()
+        if not integrity or integrity[0] != "ok":
+            return False, "SQLite integrity check failed."
+        tables = {row[0] for row in candidate.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        required = {
+            "users", "likes", "skips", "blocks", "reports", "payments",
+            "fsm_data", "rate_limits", "media_archive", "support_tickets", "db_backups",
+        }
+        if not required.issubset(tables):
+            return False, "Backup schema is incomplete or from an incompatible bot version."
+        user_columns = {row[1] for row in candidate.execute("PRAGMA table_info(users)")}
+        required_columns = {
+            "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
+            "active", "banned", "consent_at", "premium_until", "boost_until",
+            "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
+        }
+        if not required_columns.issubset(user_columns):
+            return False, "Backup user schema is older than the current bot."
+        unsafe = candidate.execute(
+            "SELECT type,name FROM sqlite_master WHERE type IN ('trigger','view')"
+        ).fetchall()
+        if unsafe:
+            return False, "Backup contains unsupported database objects."
+        return True, "Backup is valid."
+    except (sqlite3.DatabaseError, ValueError, TypeError) as exc:
+        return False, f"Invalid SQLite backup: {str(exc)[:200]}"
+    finally:
+        candidate.close()
 
 
 def create_database_snapshot() -> bytes:
@@ -542,6 +583,10 @@ class SupportFlow(StatesGroup):
 
 class AdminSupportReply(StatesGroup):
     message = State()
+
+
+class RestoreFlow(StatesGroup):
+    upload = State()
 
 
 class FilterEdit(StatesGroup):
