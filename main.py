@@ -1036,6 +1036,10 @@ async def main():
     async def help_message(message: Message):
         await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
 
+    @dp.message(Command("id"))
+    async def show_telegram_id(message: Message):
+        await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
+
     @dp.message(Command("admin"))
     async def admin(message: Message):
         if message.from_user.id not in ADMIN_IDS:
