@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS users (
  first_seen_at TEXT, registered_at TEXT,
  language_selected INTEGER NOT NULL DEFAULT 0,
  media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT,
- incognito INTEGER NOT NULL DEFAULT 0
+ incognito INTEGER NOT NULL DEFAULT 0,
+ moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -165,6 +166,7 @@ for column, definition in (
     ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent_decided_at", "TEXT"),
     ("incognito", "INTEGER NOT NULL DEFAULT 0"),
+    ("moderation_status", "TEXT NOT NULL DEFAULT 'approved'"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -223,6 +225,7 @@ def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
             "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
             "active", "banned", "consent_at", "premium_until", "boost_until",
             "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
+            "moderation_status",
         }
         if not required_columns.issubset(user_columns):
             return False, "Backup user schema is older than the current bot."
@@ -572,6 +575,8 @@ class ReportFlow(StatesGroup):
 class ProfileEdit(StatesGroup):
     name = State()
     age = State()
+    gender = State()
+    looking_for = State()
     city = State()
     bio = State()
     photo = State()
@@ -639,7 +644,7 @@ def find_next_candidate(user_id: int):
     now = datetime.now(timezone.utc).isoformat()
     return one("""
       SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age >= 18
       AND u.age BETWEEN ? AND ?
       AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
@@ -677,7 +682,7 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+      WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
       ORDER BY u.name
     """, (user_id, user_id, user_id, user_id))
@@ -900,16 +905,17 @@ async def main():
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_created"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
@@ -918,16 +924,17 @@ async def main():
         photo_id = photo.file_id
         await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
-        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at) "
-            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
             "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
-            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,registered_at=excluded.registered_at",
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
              data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_ready"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo)
     async def reg_photo_invalid(message: Message):
@@ -948,7 +955,7 @@ async def main():
         rows = all_rows("""
             SELECT u.* FROM users u
             JOIN likes l ON l.liker=u.id AND l.liked=?
-            WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+            WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
             ORDER BY l.created_at DESC LIMIT 30
@@ -974,7 +981,7 @@ async def main():
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
             await call.answer(tr(get_language(call.from_user.id), "incoming_like_blocked"), show_alert=True)
             return
-        u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
         if not u:
             await call.answer(tr(get_language(call.from_user.id), "profile_missing"), show_alert=True)
             return
@@ -1222,11 +1229,15 @@ async def main():
     async def like(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
-        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL AND age>=18", (target,)):
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL AND age>=18", (target,)):
             await call.answer(tr(get_language(uid), "like_invalid"), show_alert=True)
             return
-        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (uid,)):
+        own_profile = one("SELECT active,moderation_status FROM users WHERE id=? AND banned=0 AND consent_at IS NOT NULL", (uid,))
+        if not own_profile or not own_profile["active"]:
             await call.answer(tr(get_language(uid), "profile_inactive"), show_alert=True)
+            return
+        if own_profile["moderation_status"] != "approved":
+            await call.answer(tr(get_language(uid), "profile_pending_blocked"), show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
             await call.answer(tr(get_language(uid), "profile_blocked"), show_alert=True)
@@ -1265,7 +1276,7 @@ async def main():
     @dp.callback_query(F.data.startswith("openmatch:"))
     async def open_match(call: CallbackQuery):
         target = int(call.data.split(":")[1])
-        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0", (target,))
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (call.from_user.id, target, target, call.from_user.id))
         if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
@@ -1280,7 +1291,7 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+          WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
           ORDER BY u.name""", (uid, uid, uid, uid))
         lang = get_language(uid)
@@ -1295,11 +1306,12 @@ async def main():
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
-        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,))
+        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,))
+        own_user = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (uid,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (uid, target, target, uid))
         lang = get_language(uid)
-        if not mutual or not target_user or blocked:
+        if not mutual or not target_user or blocked or not own_user or own_user["moderation_status"] != "approved":
             await call.answer(tr(lang, "chat_mutual_required"), show_alert=True)
             return
         await state.set_state(ChatFlow.chatting)
@@ -1327,7 +1339,12 @@ async def main():
             await message.answer(tr(get_language(message.from_user.id), "banned"))
             await state.clear()
             return
-        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
+        own_profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not own_profile or own_profile["moderation_status"] != "approved":
+            await message.answer(tr(get_language(message.from_user.id), "profile_pending_blocked"))
+            await state.clear()
+            return
+        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,)):
             await message.answer(tr(get_language(message.from_user.id), "chat_target_missing"))
             await state.clear()
             return
@@ -1401,11 +1418,19 @@ async def main():
             await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False, lang=lang)
+        status_key = {
+            "approved": "profile_review_approved_label",
+            "pending": "profile_review_pending_label",
+            "rejected": "profile_review_rejected_label",
+        }.get(u["moderation_status"], "profile_review_pending_label")
+        await message.answer(tr(lang, "profile_review_status", status=tr(lang, status_key)))
         await message.answer(
             tr(lang, "profile_edit_title"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text=tr(lang, "edit_name_button"), callback_data="profile_edit:name"),
                  InlineKeyboardButton(text=tr(lang, "edit_age_button"), callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text=tr(lang, "edit_gender_button"), callback_data="profile_edit:gender"),
+                 InlineKeyboardButton(text=tr(lang, "edit_preference_button"), callback_data="profile_edit:looking_for")],
                 [InlineKeyboardButton(text=tr(lang, "edit_city_button"), callback_data="profile_edit:city"),
                  InlineKeyboardButton(text=tr(lang, "edit_bio_button"), callback_data="profile_edit:bio")],
                 [InlineKeyboardButton(text=tr(lang, "edit_photo_button"), callback_data="profile_edit:photo")],
@@ -1416,6 +1441,24 @@ async def main():
     async def profile_edit_start(call: CallbackQuery, state: FSMContext):
         field = call.data.split(":", 1)[1]
         lang = get_language(call.from_user.id)
+        if field == "gender":
+            male, female = gender_choices(lang)
+            await state.set_state(ProfileEdit.gender)
+            await call.message.answer(tr(lang, "edit_gender_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
+        if field == "looking_for":
+            male, female, any_choice = preference_choices(lang)
+            await state.set_state(ProfileEdit.looking_for)
+            await call.message.answer(tr(lang, "edit_preference_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)], [KeyboardButton(text=any_choice)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
         prompt_keys = {
             "name": ("edit_name_prompt", ProfileEdit.name),
             "age": ("edit_age_prompt", ProfileEdit.age),
@@ -1439,9 +1482,9 @@ async def main():
         if not 2 <= len(value) <= 30:
             await message.answer(tr(lang, "edit_name_invalid"))
             return
-        run("UPDATE users SET name=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET name=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_name"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.age)
     async def profile_edit_age(message: Message, state: FSMContext):
@@ -1454,9 +1497,31 @@ async def main():
         if not 18 <= value <= 99:
             await message.answer(tr(lang, "age_range"))
             return
-        run("UPDATE users SET age=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_age"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+
+    @dp.message(ProfileEdit.gender)
+    async def profile_edit_gender(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = gender_from_label(lang, (message.text or "").strip())
+        if not value:
+            await message.answer(tr(lang, "gender_invalid"))
+            return
+        run("UPDATE users SET gender=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+
+    @dp.message(ProfileEdit.looking_for)
+    async def profile_edit_preference(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = preference_from_label(lang, (message.text or "").strip())
+        if value is None:
+            await message.answer(tr(lang, "preference_invalid"))
+            return
+        run("UPDATE users SET looking_for=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.city)
     async def profile_edit_city(message: Message, state: FSMContext):
@@ -1465,9 +1530,9 @@ async def main():
         if not 2 <= len(value) <= 50:
             await message.answer(tr(lang, "edit_city_invalid"))
             return
-        run("UPDATE users SET city=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET city=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_city"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
@@ -1475,16 +1540,16 @@ async def main():
         lang = get_language(message.from_user.id)
         await archive_telegram_media(bot, message.from_user.id, photo.file_id, photo.file_unique_id,
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
-        run("UPDATE users SET photo_id=? WHERE id=?", (photo.file_id, message.from_user.id))
+        run("UPDATE users SET photo_id=?,moderation_status='pending' WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_photo"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo, Command("removephoto"))
     async def profile_remove_photo(message: Message, state: FSMContext):
         lang = get_language(message.from_user.id)
-        run("UPDATE users SET photo_id=NULL WHERE id=?", (message.from_user.id,))
+        run("UPDATE users SET photo_id=NULL,moderation_status='pending' WHERE id=?", (message.from_user.id,))
         await state.clear()
-        await message.answer(tr(lang, "profile_removed_photo"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
@@ -1498,9 +1563,9 @@ async def main():
         if not 10 <= len(value) <= 300:
             await message.answer(tr(lang, "edit_bio_invalid"))
             return
-        run("UPDATE users SET bio=? WHERE id=?", (value, message.from_user.id))
+        run("UPDATE users SET bio=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_updated_bio"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
@@ -1513,6 +1578,13 @@ async def main():
         lang = get_language(message.from_user.id)
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
             await message.answer(tr(lang, "banned"))
+            return
+        profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not profile:
+            await message.answer(tr(lang, "not_registered"))
+            return
+        if profile["moderation_status"] != "approved":
+            await message.answer(tr(lang, "profile_pending_blocked"))
             return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang))
@@ -1696,18 +1768,20 @@ async def main():
             await message.answer("Bu bo‘lim faqat administrator uchun.")
             return
         users = one("SELECT COUNT(*) n FROM users")["n"]
-        active = one("SELECT COUNT(*) n FROM users WHERE active=1")["n"]
+        active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0 AND moderation_status='approved'")["n"]
+        pending_profiles = one("SELECT COUNT(*) n FROM users WHERE moderation_status='pending' AND banned=0")["n"]
         reports = one("SELECT COUNT(*) n FROM reports WHERE status='open'")["n"]
         banned = one("SELECT COUNT(*) n FROM users WHERE banned=1")["n"]
         await message.answer(
-            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\n"
-            f"Ochiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
+            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol tasdiqlangan profil: {active}\n"
+            f"Tekshiruvdagi anketalar: {pending_profiles}\nOchiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
+                [InlineKeyboardButton(text="🛡 Anketalarni tekshirish", callback_data="admin:moderation")],
                 [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
                 [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
@@ -1734,6 +1808,54 @@ async def main():
                 "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
                 "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
             )
+        elif action == "moderation":
+            rows = all_rows(
+                "SELECT id,name,age,gender,city,bio,photo_id,created_at FROM users "
+                "WHERE moderation_status='pending' AND banned=0 ORDER BY registered_at LIMIT 30"
+            )
+            if not rows:
+                await call.message.answer("Moderator tekshiruvini kutayotgan anketalar yo‘q.")
+            for row in rows:
+                caption = (
+                    f"🛡 <b>Tekshiruvdagi anketa</b>\n"
+                    f"Ism: {escape(str(row['name'] or '—'))}, yosh: {row['age']}\n"
+                    f"Jins: {escape(str(row['gender'] or '—'))}\n"
+                    f"Shahar: {escape(str(row['city'] or '—'))}\n"
+                    f"Tavsif: {escape(str(row['bio'] or '—'))}\n"
+                    f"ID: <code>{row['id']}</code>"
+                )
+                review_kb = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"admin:moderation_approve:{row['id']}"),
+                    InlineKeyboardButton(text="❌ Rad etish", callback_data=f"admin:moderation_reject:{row['id']}"),
+                ]])
+                if row["photo_id"]:
+                    await call.message.answer_photo(row["photo_id"], caption=caption, reply_markup=review_kb)
+                else:
+                    await call.message.answer(caption, reply_markup=review_kb)
+        elif action.startswith("moderation_approve:"):
+            target = int(action.split(":", 1)[1])
+            profile = one("SELECT language,moderation_status FROM users WHERE id=? AND banned=0", (target,))
+            if not profile or profile["moderation_status"] != "pending":
+                await call.answer("Anketa topilmadi yoki allaqachon ko‘rib chiqilgan.", show_alert=True)
+                return
+            run("UPDATE users SET moderation_status='approved' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, tr(profile["language"], "profile_approved_notice"))
+            except Exception:
+                logging.exception("Could not notify user %s about profile approval", target)
+            await call.message.answer(f"Anketa {target} tasdiqlandi.")
+        elif action.startswith("moderation_reject:"):
+            target = int(action.split(":", 1)[1])
+            profile = one("SELECT language,moderation_status FROM users WHERE id=? AND banned=0", (target,))
+            if not profile or profile["moderation_status"] != "pending":
+                await call.answer("Anketa topilmadi yoki allaqachon ko‘rib chiqilgan.", show_alert=True)
+                return
+            run("UPDATE users SET moderation_status='rejected' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, tr(profile["language"], "profile_rejected_notice"))
+            except Exception:
+                logging.exception("Could not notify user %s about profile rejection", target)
+            await call.message.answer(f"Anketa {target} rad etildi. Foydalanuvchi tahrirlab qayta yuborishi mumkin.")
         elif action == "premium":
             rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL ORDER BY premium_until DESC LIMIT 20")
             if not rows:
@@ -1841,7 +1963,8 @@ async def main():
             await call.message.answer_document(document, caption=f"📥 Foydalanuvchilar eksporti: {len(rows)} ta yozuv")
         elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
-            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
+            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0 AND moderation_status='approved'")["n"]
+            pending_profiles = one("SELECT COUNT(*) n FROM users WHERE moderation_status='pending' AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
             today = datetime.now(timezone.utc).date().isoformat()
             new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
@@ -1849,7 +1972,7 @@ async def main():
             await call.message.answer(
                 f"📊 <b>LoveOrbit statistikasi</b>\nJami kirganlar: {total}\nFaol profillar: {active}\n"
                 f"Bugun yangi kirganlar: {new_today}\nBugun ro‘yxatdan o‘tganlar: {registered_today}\n"
-                f"O‘zaro matchlar: {matches_count}"
+                f"Tekshiruvdagi anketalar: {pending_profiles}\nO‘zaro matchlar: {matches_count}"
             )
         elif action == "users":
             rows = all_rows("SELECT id,name,age,city,first_seen_at,registered_at,banned FROM users ORDER BY first_seen_at DESC LIMIT 20")

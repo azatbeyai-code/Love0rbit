@@ -537,6 +537,44 @@ TEXTS.update({
     },
 })
 
+TEXTS.update({
+    "profile_pending_review": {
+        "uz": "✅ Anketangiz yuborildi. Xavfsizlik uchun moderator tekshiruvidan so‘ng boshqa foydalanuvchilarga ko‘rinadi. Tasdiq kelgach xabar beramiz.",
+        "ru": "✅ Анкета отправлена. Для безопасности она станет видна другим пользователям после проверки модератором. Мы сообщим, когда она будет одобрена.",
+        "en": "✅ Your profile was submitted. For safety, it will become visible to others after moderator review. We will notify you when it is approved.",
+    },
+    "profile_pending_blocked": {
+        "uz": "Anketangiz moderator tekshiruvida. Tasdiqlangandan keyin Like yuborishingiz mumkin.",
+        "ru": "Ваша анкета ожидает проверки модератором. Ставить Like можно будет после одобрения.",
+        "en": "Your profile is awaiting moderator review. You can send Likes after approval.",
+    },
+    "profile_approved_notice": {
+        "uz": "🎉 Anketangiz moderator tomonidan tasdiqlandi. Endi boshqa profillarga ko‘rinishingiz mumkin.",
+        "ru": "🎉 Ваша анкета одобрена модератором. Теперь она видна другим пользователям.",
+        "en": "🎉 Your profile has been approved by a moderator and is now visible to others.",
+    },
+    "profile_rejected_notice": {
+        "uz": "Anketangiz hozircha tasdiqlanmadi. Iltimos, profil matni yoki suratini tahrirlang va qayta tekshiruvga yuboring.",
+        "ru": "Анкета пока не одобрена. Измените описание или фото профиля и отправьте её на повторную проверку.",
+        "en": "Your profile was not approved. Please edit your bio or photo and submit it for review again.",
+    },
+    "profile_review_status": {
+        "uz": "Holat: {status}",
+        "ru": "Статус: {status}",
+        "en": "Status: {status}",
+    },
+    "profile_review_pending_label": {"uz": "Moderator tekshiruvida", "ru": "На проверке", "en": "Pending review"},
+    "profile_review_rejected_label": {"uz": "Qayta tahrirlash kerak", "ru": "Нужно исправить", "en": "Needs edits"},
+    "profile_review_approved_label": {"uz": "Tasdiqlangan", "ru": "Одобрена", "en": "Approved"},
+})
+
+TEXTS.update({
+    "edit_gender_button": {"uz": "⚧ Jins", "ru": "⚧ Пол", "en": "⚧ Gender"},
+    "edit_preference_button": {"uz": "💞 Kim bilan tanishish", "ru": "💞 Кого ищу", "en": "💞 Who I want to meet"},
+    "edit_gender_prompt": {"uz": "Jinsingizni tanlang:", "ru": "Выберите свой пол:", "en": "Choose your gender:"},
+    "edit_preference_prompt": {"uz": "Kim bilan tanishmoqchisiz?", "ru": "С кем вы хотите познакомиться?", "en": "Who would you like to meet?"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
