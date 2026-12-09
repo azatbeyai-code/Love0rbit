@@ -1307,10 +1307,11 @@ async def main():
         uid = call.from_user.id
         mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
         target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,))
+        own_user = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (uid,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (uid, target, target, uid))
         lang = get_language(uid)
-        if not mutual or not target_user or blocked:
+        if not mutual or not target_user or blocked or not own_user or own_user["moderation_status"] != "approved":
             await call.answer(tr(lang, "chat_mutual_required"), show_alert=True)
             return
         await state.set_state(ChatFlow.chatting)
@@ -1336,6 +1337,11 @@ async def main():
             return
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
             await message.answer(tr(get_language(message.from_user.id), "banned"))
+            await state.clear()
+            return
+        own_profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not own_profile or own_profile["moderation_status"] != "approved":
+            await message.answer(tr(get_language(message.from_user.id), "profile_pending_blocked"))
             await state.clear()
             return
         if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,)):
