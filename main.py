@@ -196,6 +196,91 @@ def run(sql, args=()):
     return cur
 
 
+def create_database_snapshot() -> bytes:
+    """Create a consistent SQLite backup in memory; no backup file is written to disk."""
+    snapshot_db = sqlite3.connect(":memory:")
+    try:
+        db.backup(snapshot_db)
+        return snapshot_db.serialize()
+    finally:
+        snapshot_db.close()
+
+
+async def upload_database_backup(content: bytes) -> dict | None:
+    if not MEDIA_ARCHIVE_ACTIVE or not ADMIN_IDS:
+        return None
+    filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+    admin_id = min(ADMIN_IDS)
+    result = await drive_archive.upload(
+        admin_id, "backup", filename, "application/x-sqlite3", content
+    )
+    created_at = datetime.now(timezone.utc).isoformat()
+    run("INSERT INTO db_backups(drive_file_id,filename,file_size,created_at,status) VALUES(?,?,?,?, 'stored')",
+        (result["id"], filename, len(content), created_at))
+    old = all_rows(
+        "SELECT id,drive_file_id FROM db_backups WHERE status='stored' ORDER BY id DESC LIMIT -1 OFFSET ?",
+        (BACKUP_RETENTION_COUNT,),
+    )
+    for item in old:
+        try:
+            await drive_archive.delete(item["drive_file_id"])
+            run("DELETE FROM db_backups WHERE id=?", (item["id"],))
+        except Exception:
+            logging.exception("Could not delete expired Drive backup %s", item["id"])
+            run("UPDATE db_backups SET status='pending_delete' WHERE id=?", (item["id"],))
+    return result
+
+
+async def send_admin_backup(message: Message, bot: Bot) -> None:
+    content = create_database_snapshot()
+    filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+    drive_result = None
+    if MEDIA_ARCHIVE_ACTIVE:
+        try:
+            drive_result = await upload_database_backup(content)
+        except Exception:
+            logging.exception("Google Drive database backup failed")
+    caption = f"🗄 LoveOrbit ma’lumotlar bazasi zaxirasi. Hajmi: {len(content)} bayt."
+    if drive_result:
+        caption += f"\nGoogle Drive fayl ID: <code>{escape(drive_result['id'])}</code>"
+    try:
+        await message.answer_document(BufferedInputFile(content, filename=filename), caption=caption)
+    except Exception:
+        logging.exception("Could not send database backup through Telegram")
+        await message.answer(
+            "Zaxira nusxasi yaratildi, ammo Telegram orqali yuborilmadi."
+            + (f" Drive fayl ID: <code>{escape(drive_result['id'])}</code>" if drive_result else
+               " Google Drive ham sozlanmagan; hosting loglarini tekshiring.")
+        )
+
+
+async def automatic_backup_loop(bot: Bot) -> None:
+    while True:
+        await asyncio.sleep(BACKUP_INTERVAL_HOURS * 3600)
+        if not MEDIA_ARCHIVE_ACTIVE:
+            logging.warning("Automatic backup skipped: private Google Drive archive is not configured.")
+            continue
+        try:
+            content = create_database_snapshot()
+            result = await upload_database_backup(content)
+            for admin_id in ADMIN_IDS:
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"✅ Avtomatik zaxira saqlandi. Hajmi: {len(content)} bayt. "
+                        f"Drive ID: <code>{escape(result['id'])}</code>"
+                    )
+                except Exception:
+                    pass
+        except Exception:
+            logging.exception("Automatic LoveOrbit backup failed")
+            for admin_id in ADMIN_IDS:
+                try:
+                    await bot.send_message(admin_id, "⚠️ LoveOrbit avtomatik zaxira nusxasini yaratishda xatolik yuz berdi.")
+                except Exception:
+                    pass
+
+
 class SQLiteFSMStorage(BaseStorage):
     """Persist aiogram conversation state in the same SQLite database."""
     @staticmethod
