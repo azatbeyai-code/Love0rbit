@@ -1032,7 +1032,7 @@ async def main():
         payload = query.invoice_payload or ""
         expected_prefix = f"loveorbit-premium:{query.from_user.id}:"
         if not payload.startswith(expected_prefix) or query.currency != "XTR" or query.total_amount != PREMIUM_PRICE_STARS:
-            await query.answer(ok=False, error_message="To‘lov ma’lumotlari noto‘g‘ri. Qayta urinib ko‘ring.")
+            await query.answer(ok=False, error_message=tr(get_language(query.from_user.id), "payment_invalid"))
             return
         await query.answer(ok=True)
 
@@ -1042,7 +1042,7 @@ async def main():
         uid = message.from_user.id
         if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
             logging.warning("Unexpected payment payload for user %s", uid)
-            await message.answer("To‘lov qabul qilindi, lekin obunani tekshirish uchun yordam xizmatiga murojaat qiling.")
+            await message.answer(tr(get_language(uid), "payment_review"))
             return
         existing = one("SELECT premium_until FROM users WHERE id=?", (uid,))
         base = datetime.now(timezone.utc)
@@ -1058,7 +1058,8 @@ async def main():
         run("INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) VALUES(?,?,?,?,?,?)",
             (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
              payment.total_amount, payment.currency, datetime.now(timezone.utc).isoformat()))
-        await message.answer(f"🎉 Premium faollashtirildi! Amal qilish muddati: {expiry}", reply_markup=main_menu(get_language(uid)))
+        lang = get_language(uid)
+        await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
     async def premium_info(message: Message):
@@ -1132,14 +1133,17 @@ async def main():
     @dp.callback_query(F.data == "premium:buy")
     async def premium_buy(call: CallbackQuery):
         uid = call.from_user.id
+        lang = get_language(uid)
         if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
-            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
             return
         payload = f"loveorbit-premium:{uid}:{int(datetime.now(timezone.utc).timestamp())}"
         await bot.send_invoice(
-            chat_id=uid, title="Love0rbit Premium", description=f"{PREMIUM_DAYS} kun Premium obunasi",
+            chat_id=uid,
+            title=tr(lang, "invoice_title"),
+            description=tr(lang, "invoice_description", days=PREMIUM_DAYS),
             payload=payload, provider_token="", currency="XTR",
-            prices=[LabeledPrice(label=f"Premium {PREMIUM_DAYS} kun", amount=PREMIUM_PRICE_STARS)]
+            prices=[LabeledPrice(label=tr(lang, "invoice_label", days=PREMIUM_DAYS), amount=PREMIUM_PRICE_STARS)]
         )
         await call.answer()
 
