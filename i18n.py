@@ -1,0 +1,292 @@
+"""User-facing Uzbek, Russian and English strings for LoveOrbit."""
+TEXTS = {
+    "registration_name_prompt": {
+        "uz": "💞 <b>Love0rbit</b>ga xush kelibsiz!\n\nIsmingizni kiriting:",
+        "ru": "💞 Добро пожаловать в <b>Love0rbit</b>!\n\nВведите своё имя:",
+        "en": "💞 Welcome to <b>Love0rbit</b>!\n\nEnter your name:",
+    },
+    "registration_name_invalid": {
+        "uz": "Ism 2–30 ta belgidan iborat bo‘lsin.",
+        "ru": "Имя должно содержать от 2 до 30 символов.",
+        "en": "Name must contain 2–30 characters.",
+    },
+    "registration_age_prompt": {
+        "uz": "Yoshingizni kiriting (18–99).",
+        "ru": "Введите возраст (18–99).",
+        "en": "Enter your age (18–99).",
+    },
+    "registration_age_invalid": {
+        "uz": "Yoshingizni raqam bilan kiriting.",
+        "ru": "Введите возраст цифрами.",
+        "en": "Enter your age using digits.",
+    },
+    "underage": {
+        "uz": "Kechirasiz, Love0rbit faqat 18 yoshdan kattalar uchun.",
+        "ru": "Извините, Love0rbit доступен только пользователям старше 18 лет.",
+        "en": "Sorry, Love0rbit is only for users aged 18 and over.",
+    },
+    "age_range": {
+        "uz": "Yosh 18–99 oralig‘ida bo‘lishi kerak.",
+        "ru": "Возраст должен быть от 18 до 99 лет.",
+        "en": "Age must be between 18 and 99.",
+    },
+    "gender_prompt": {
+        "uz": "Jinsingizni tanlang:",
+        "ru": "Выберите свой пол:",
+        "en": "Choose your gender:",
+    },
+    "gender_invalid": {
+        "uz": "Erkak yoki Ayol variantidan birini tanlang.",
+        "ru": "Выберите «Мужчина» или «Женщина».",
+        "en": "Choose Male or Female.",
+    },
+    "preference_prompt": {
+        "uz": "Kim bilan tanishmoqchisiz?",
+        "ru": "С кем вы хотите познакомиться?",
+        "en": "Who would you like to meet?",
+    },
+    "preference_invalid": {
+        "uz": "Berilgan variantlardan birini tanlang.",
+        "ru": "Выберите один из предложенных вариантов.",
+        "en": "Choose one of the available options.",
+    },
+    "city_prompt": {
+        "uz": "Shahar yoki hududingizni kiriting:",
+        "ru": "Укажите свой город или регион:",
+        "en": "Enter your city or region:",
+    },
+    "city_invalid": {
+        "uz": "Shahar nomi 2–50 ta belgidan iborat bo‘lsin.",
+        "ru": "Название города должно содержать 2–50 символов.",
+        "en": "City name must contain 2–50 characters.",
+    },
+    "bio_prompt": {
+        "uz": "O‘zingiz haqingizda qisqacha yozing (10–300 belgi).",
+        "ru": "Кратко расскажите о себе (10–300 символов).",
+        "en": "Write a short description about yourself (10–300 characters).",
+    },
+    "bio_invalid": {
+        "uz": "Tavsif 10–300 ta belgidan iborat bo‘lsin.",
+        "ru": "Описание должно содержать 10–300 символов.",
+        "en": "Description must contain 10–300 characters.",
+    },
+    "photo_prompt": {
+        "uz": "Anketangiz uchun bitta surat yuboring. Surat yubormaslik uchun /skip yozing.",
+        "ru": "Отправьте одно фото для анкеты. Чтобы пропустить, отправьте /skip.",
+        "en": "Send one profile photo. Send /skip to continue without a photo.",
+    },
+    "photo_invalid": {
+        "uz": "Iltimos, surat yuboring yoki /skip yozing.",
+        "ru": "Отправьте фото или используйте /skip.",
+        "en": "Please send a photo or use /skip.",
+    },
+    "profile_created": {
+        "uz": "✅ Anketangiz yaratildi!",
+        "ru": "✅ Ваша анкета создана!",
+        "en": "✅ Your profile has been created!",
+    },
+    "profile_ready": {
+        "uz": "✅ Anketangiz tayyor! Endi tanishuvni boshlashingiz mumkin.",
+        "ru": "✅ Анкета готова! Теперь можно начинать знакомиться.",
+        "en": "✅ Your profile is ready! You can start discovering people.",
+    },
+    "not_registered": {
+        "uz": "Avval /start orqali anketangizni yarating.",
+        "ru": "Сначала создайте анкету через /start.",
+        "en": "Create your profile first using /start.",
+    },
+    "banned": {
+        "uz": "Hisobingiz moderator tomonidan cheklangan.",
+        "ru": "Ваш аккаунт ограничен модератором.",
+        "en": "Your account has been restricted by a moderator.",
+    },
+    "consent_required": {
+        "uz": "Davom etish uchun /start orqali qoidalarga rozilik bering.",
+        "ru": "Чтобы продолжить, примите правила через /start.",
+        "en": "Accept the terms through /start to continue.",
+    },
+    "no_profiles": {
+        "uz": "Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.",
+        "ru": "Пока новых анкет нет. Попробуйте позже.",
+        "en": "No new profiles are available right now. Please try again later.",
+    },
+    "no_matches": {
+        "uz": "Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.",
+        "ru": "Взаимных лайков пока нет. Начните с просмотра анкет.",
+        "en": "No mutual matches yet. Start by browsing profiles.",
+    },
+    "matches_title": {
+        "uz": "💞 <b>O‘zaro matchlaringiz:</b>",
+        "ru": "💞 <b>Ваши взаимные совпадения:</b>",
+        "en": "💞 <b>Your mutual matches:</b>",
+    },
+    "likes_empty": {
+        "uz": "Hozircha sizga Like yuborganlar yo‘q. ❤️",
+        "ru": "Пока никто не поставил вам Like. ❤️",
+        "en": "No one has liked your profile yet. ❤️",
+    },
+    "likes_title": {
+        "uz": "❤️ <b>Sizga Like yuborganlar</b>\nProfilni ochish uchun tanlang:",
+        "ru": "❤️ <b>Кто поставил вам Like</b>\nВыберите анкету, чтобы открыть её:",
+        "en": "❤️ <b>People who liked you</b>\nChoose a profile to open it:",
+    },
+    "filter_min_prompt": {
+        "uz": "Eng kichik yoshni kiriting (18–99):",
+        "ru": "Укажите минимальный возраст (18–99):",
+        "en": "Enter the minimum age (18–99):",
+    },
+    "filter_max_prompt": {
+        "uz": "Eng katta yoshni kiriting:",
+        "ru": "Укажите максимальный возраст:",
+        "en": "Enter the maximum age:",
+    },
+    "filter_age_invalid": {
+        "uz": "Yoshni raqam bilan kiriting (18–99).",
+        "ru": "Введите возраст цифрами (18–99).",
+        "en": "Enter an age using digits (18–99).",
+    },
+    "filter_min_range": {
+        "uz": "Eng kichik yosh 18–99 oralig‘ida bo‘lishi kerak.",
+        "ru": "Минимальный возраст должен быть от 18 до 99 лет.",
+        "en": "Minimum age must be between 18 and 99.",
+    },
+    "filter_max_range": {
+        "uz": "Eng katta yosh {minimum}–99 oralig‘ida bo‘lishi kerak.",
+        "ru": "Максимальный возраст должен быть от {minimum} до 99 лет.",
+        "en": "Maximum age must be between {minimum} and 99.",
+    },
+    "filter_age_saved": {
+        "uz": "✅ Yosh filtri saqlandi: {minimum}–{maximum}.",
+        "ru": "✅ Фильтр возраста сохранён: {minimum}–{maximum}.",
+        "en": "✅ Age filter saved: {minimum}–{maximum}.",
+    },
+    "filter_city_prompt": {
+        "uz": "Qidiriladigan shahar nomini yozing. Barcha shaharlar uchun «0» yuboring:",
+        "ru": "Введите город для поиска. Отправьте «0», чтобы искать во всех городах:",
+        "en": "Enter a city to search. Send “0” to search all cities:",
+    },
+    "filter_city_invalid": {
+        "uz": "Shahar nomi 2–50 belgi bo‘lsin yoki «0» yuboring.",
+        "ru": "Название города должно содержать 2–50 символов или отправьте «0».",
+        "en": "City name must contain 2–50 characters, or send “0”.",
+    },
+    "filter_city_saved": {
+        "uz": "✅ Shahar filtri saqlandi: {city}.",
+        "ru": "✅ Фильтр города сохранён: {city}.",
+        "en": "✅ City filter saved: {city}.",
+    },
+    "filter_reset": {
+        "uz": "♻️ Qidiruv filtrlari tozalandi.",
+        "ru": "♻️ Фильтры поиска сброшены.",
+        "en": "♻️ Search filters have been reset.",
+    },
+    "chat_no_match": {
+        "uz": "Suhbatlar uchun avval o‘zaro match kerak.",
+        "ru": "Чтобы начать переписку, сначала нужен взаимный match.",
+        "en": "You need a mutual match before starting a chat.",
+    },
+    "chat_choose": {
+        "uz": "Kimga yozmoqchisiz?",
+        "ru": "Кому хотите написать?",
+        "en": "Who would you like to message?",
+    },
+    "chat_stop": {
+        "uz": "Suhbat rejimi tugadi.",
+        "ru": "Режим переписки завершён.",
+        "en": "Chat mode has ended.",
+    },
+    "chat_rate_limit": {
+        "uz": "Xabar yuborish tezligi cheklangan. Bir daqiqadan so‘ng urinib ko‘ring.",
+        "ru": "Слишком много сообщений. Попробуйте через минуту.",
+        "en": "Message rate limit reached. Please try again in a minute.",
+    },
+    "chat_sent": {
+        "uz": "Yuborildi ✓",
+        "ru": "Отправлено ✓",
+        "en": "Sent ✓",
+    },
+    "chat_failed": {
+        "uz": "Xabar yetkazilmadi. Foydalanuvchi botni bloklagan bo‘lishi mumkin.",
+        "ru": "Не удалось доставить сообщение. Возможно, пользователь заблокировал бота.",
+        "en": "Message could not be delivered. The user may have blocked the bot.",
+    },
+    "report_prompt": {
+        "uz": "Shikoyat sababini yozing (yoki /cancel):",
+        "ru": "Опишите причину жалобы (или /cancel):",
+        "en": "Describe the reason for the report (or /cancel):",
+    },
+    "report_limit": {
+        "uz": "Bir kunda ko‘pi bilan 5 ta shikoyat yuborish mumkin.",
+        "ru": "Можно отправить не более 5 жалоб в день.",
+        "en": "You can submit up to 5 reports per day.",
+    },
+    "report_not_found": {
+        "uz": "Shikoyat qilinadigan profil topilmadi.",
+        "ru": "Профиль для жалобы не найден.",
+        "en": "The profile to report could not be found.",
+    },
+    "report_sent": {
+        "uz": "Shikoyatingiz moderatorlarga yuborildi. Rahmat.",
+        "ru": "Ваша жалоба отправлена модераторам. Спасибо.",
+        "en": "Your report has been sent to the moderators. Thank you.",
+    },
+    "support_prompt": {
+        "uz": "✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel",
+        "ru": "✉️ Напишите сообщение или отправьте фото/видео. Обращение будет создано сразу после отправки. Отмена: /cancel",
+        "en": "✉️ Write your message or send a photo/video. Your ticket is created as soon as you send it. Cancel: /cancel",
+    },
+    "support_sent": {
+        "uz": "✅ Murojaatingiz #{ticket_id} administratorga yuborildi. Javob shu bot orqali keladi.",
+        "ru": "✅ Обращение #{ticket_id} отправлено администратору. Ответ придёт через этого бота.",
+        "en": "✅ Ticket #{ticket_id} was sent to the administrator. The reply will arrive through this bot.",
+    },
+    "support_limit": {
+        "uz": "Bir soat ichida ko‘pi bilan 3 ta murojaat yuborishingiz mumkin.",
+        "ru": "Можно отправить не более 3 обращений в час.",
+        "en": "You can submit up to 3 support tickets per hour.",
+    },
+    "help_text": {
+        "uz": "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.",
+        "ru": "Love0rbit — сервис знакомств 18+. Создайте анкету, просматривайте профили, ставьте Like и общайтесь после взаимного совпадения. Подозрительных пользователей можно блокировать или отправлять на них жалобу.",
+        "en": "Love0rbit is an 18+ dating bot. Create a profile, browse people, send Likes and chat after a mutual match. Block or report suspicious users.",
+    },
+}
+
+GENDER_CHOICES = {
+    "uz": ("Erkak", "Ayol"),
+    "ru": ("Мужчина", "Женщина"),
+    "en": ("Male", "Female"),
+}
+PREFERENCE_CHOICES = {
+    "uz": ("Erkak", "Ayol", "Farqi yo‘q"),
+    "ru": ("Мужчина", "Женщина", "Неважно"),
+    "en": ("Male", "Female", "No preference"),
+}
+
+
+def tr(lang: str, key: str, **values) -> str:
+    entry = TEXTS.get(key)
+    if not entry:
+        return key
+    template = entry.get(lang, entry["uz"])
+    return template.format(**values)
+
+
+def gender_choices(lang: str) -> tuple[str, str]:
+    return GENDER_CHOICES.get(lang, GENDER_CHOICES["uz"])
+
+
+def preference_choices(lang: str) -> tuple[str, str, str]:
+    return PREFERENCE_CHOICES.get(lang, PREFERENCE_CHOICES["uz"])
+
+
+def gender_from_label(lang: str, label: str) -> str | None:
+    labels = gender_choices(lang)
+    return "Erkak" if label == labels[0] else "Ayol" if label == labels[1] else None
+
+
+def preference_from_label(lang: str, label: str) -> str | None:
+    labels = preference_choices(lang)
+    return {"Erkak": "Erkak", "Ayol": "Ayol", "Farqi yo‘q": "all"}.get(
+        "Erkak" if label == labels[0] else "Ayol" if label == labels[1] else "Farqi yo‘q" if label == labels[2] else ""
+    )
