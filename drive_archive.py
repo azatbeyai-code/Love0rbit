@@ -113,36 +113,161 @@ class GoogleDriveArchive:
         safe_category = category if category in {"profile", "chat", "report"} else "other"
         return await self._find_folder(safe_category, user_folder) or await self._create_folder(safe_category, user_folder)
 
+    @staticmethod
+    def _uploaded_offset(range_header: str | None) -> int:
+        if not range_header:
+            return 0
+        try:
+            return int(range_header.rsplit("-", 1)[1]) + 1
+        except (IndexError, ValueError):
+            return 0
+
     async def upload(self, user_id: int, category: str, filename: str,
                      mime_type: str, content: bytes) -> dict[str, str]:
+        """Upload with Drive resumable protocol so interrupted transfers can continue."""
         if not content:
             raise DriveArchiveError("Cannot archive an empty file")
         parent_id = await self.ensure_category_folder(user_id, category)
-        boundary = "loveorbit_" + uuid.uuid4().hex
         safe_mime = mime_type or "application/octet-stream"
-        metadata = {"name": filename[:180], "mimeType": safe_mime, "parents": [parent_id],
-                    "description": f"LoveOrbit private media archive; owner Telegram ID {int(user_id)}"}
-        body = (
-            f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
-            + json.dumps(metadata, ensure_ascii=False).encode("utf-8")
-            + f"\r\n--{boundary}\r\nContent-Type: {safe_mime}\r\n\r\n".encode()
-            + content + f"\r\n--{boundary}--".encode()
-        )
+        metadata = {
+            "name": filename[:180],
+            "mimeType": safe_mime,
+            "parents": [parent_id],
+            "description": f"LoveOrbit private media archive; owner Telegram ID {int(user_id)}",
+        }
         token = await self._token()
         timeout = aiohttp.ClientTimeout(total=180)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(
-                self.UPLOAD_API, params={"uploadType": "multipart", "fields": "id,name,mimeType,webViewLink"},
-                data=body, headers={"Authorization": f"Bearer {token}",
-                                    "Content-Type": f"multipart/related; boundary={boundary}"},
+                self.UPLOAD_API,
+                params={"uploadType": "resumable", "fields": "id,name,mimeType,webViewLink"},
+                json=metadata,
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json; charset=UTF-8",
+                    "X-Upload-Content-Type": safe_mime,
+                    "X-Upload-Content-Length": str(len(content)),
+                },
             ) as response:
-                result = await response.json(content_type=None)
-                if response.status not in (200, 201) or not result.get("id"):
-                    message = result.get("error", {}).get("message", str(result))
-                    raise DriveArchiveError(f"Google Drive upload failed ({response.status}): {message}")
-                return {"id": result["id"], "name": result.get("name", filename),
-                        "mime_type": result.get("mimeType", safe_mime),
-                        "web_view_link": result.get("webViewLink", "")}
+                if response.status not in (200, 201):
+                    payload = await response.json(content_type=None)
+                    message = payload.get("error", {}).get("message", str(payload))
+                    raise DriveArchiveError(f"Google Drive upload session failed ({response.status}): {message}")
+                session_uri = response.headers.get("Location")
+                if not session_uri:
+                    raise DriveArchiveError("Google Drive did not return a resumable upload URL")
+
+            async def query_offset() -> tuple[int, dict[str, str] | None]:
+                async with session.put(
+                    session_uri,
+                    data=b"",
+                    headers={"Authorization": f"Bearer {token}", "Content-Range": f"*/{len(content)}"},
+                ) as response:
+                    if response.status in (200, 201):
+                        return len(content), await response.json(content_type=None)
+                    if response.status == 308:
+                        return self._uploaded_offset(response.headers.get("Range")), None
+                    detail = await response.text()
+                    raise DriveArchiveError(f"Google Drive resume check failed ({response.status}): {detail[:500]}")
+
+            offset = 0
+            try:
+                async with session.put(
+                    session_uri,
+                    data=content,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": safe_mime,
+                        "Content-Length": str(len(content)),
+                    },
+                ) as response:
+                    if response.status in (200, 201):
+                        result = await response.json(content_type=None)
+                        if result.get("id"):
+                            return {
+                                "id": result["id"],
+                                "name": result.get("name", filename),
+                                "mime_type": result.get("mimeType", safe_mime),
+                                "web_view_link": result.get("webViewLink", ""),
+                            }
+                    elif response.status == 308:
+                        offset = self._uploaded_offset(response.headers.get("Range"))
+                    elif response.status >= 500:
+                        offset, completed = await query_offset()
+                        if completed and completed.get("id"):
+                            return {
+                                "id": completed["id"], "name": completed.get("name", filename),
+                                "mime_type": completed.get("mimeType", safe_mime),
+                                "web_view_link": completed.get("webViewLink", ""),
+                            }
+                    else:
+                        detail = await response.text()
+                        raise DriveArchiveError(f"Google Drive upload failed ({response.status}): {detail[:500]}")
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                offset, completed = await query_offset()
+                if completed and completed.get("id"):
+                    return {
+                        "id": completed["id"], "name": completed.get("name", filename),
+                        "mime_type": completed.get("mimeType", safe_mime),
+                        "web_view_link": completed.get("webViewLink", ""),
+                    }
+
+            chunk_size = 4 * 1024 * 1024
+            attempts = 0
+            while offset < len(content):
+                end = min(offset + chunk_size, len(content)) - 1
+                chunk = content[offset:end + 1]
+                try:
+                    async with session.put(
+                        session_uri,
+                        data=chunk,
+                        headers={
+                            "Authorization": f"Bearer {token}",
+                            "Content-Type": safe_mime,
+                            "Content-Length": str(len(chunk)),
+                            "Content-Range": f"bytes {offset}-{end}/{len(content)}",
+                        },
+                    ) as response:
+                        if response.status in (200, 201):
+                            result = await response.json(content_type=None)
+                            if result.get("id"):
+                                return {
+                                    "id": result["id"], "name": result.get("name", filename),
+                                    "mime_type": result.get("mimeType", safe_mime),
+                                    "web_view_link": result.get("webViewLink", ""),
+                                }
+                        elif response.status == 308:
+                            next_offset = self._uploaded_offset(response.headers.get("Range"))
+                            if next_offset <= offset:
+                                raise DriveArchiveError("Google Drive did not advance the resumable upload")
+                            offset = next_offset
+                            attempts = 0
+                            continue
+                        elif response.status >= 500:
+                            offset, completed = await query_offset()
+                            if completed and completed.get("id"):
+                                result = completed
+                                return {
+                                    "id": result["id"], "name": result.get("name", filename),
+                                    "mime_type": result.get("mimeType", safe_mime),
+                                    "web_view_link": result.get("webViewLink", ""),
+                                }
+                        else:
+                            detail = await response.text()
+                            raise DriveArchiveError(f"Google Drive chunk upload failed ({response.status}): {detail[:500]}")
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    offset, completed = await query_offset()
+                    if completed and completed.get("id"):
+                        result = completed
+                        return {
+                            "id": result["id"], "name": result.get("name", filename),
+                            "mime_type": result.get("mimeType", safe_mime),
+                            "web_view_link": result.get("webViewLink", ""),
+                        }
+                attempts += 1
+                if attempts >= 3:
+                    raise DriveArchiveError("Google Drive upload could not be resumed after three attempts")
+            raise DriveArchiveError("Google Drive upload ended without a file ID")
 
     async def delete(self, file_id: str) -> None:
         await self._json_request("DELETE", f"{self.API}/files/{file_id}")
