@@ -1127,7 +1127,7 @@ async def main():
         await message.answer(
             f"⚙️ <b>Sozlamalar</b>\nTil: {lang_label}\n\n"
             "/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n"
-            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/cancel — amalni bekor qilish"
+            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish"
             + support
         )
 
@@ -1500,7 +1500,7 @@ async def main():
             "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. "
             "Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n"
             "/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n"
-            "/support — administratorga murojaat\n/cancel — amalni bekor qilish",
+            "/support — administratorga murojaat\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="✉️ Administratorga yozish", callback_data="support:start")
             ]])
