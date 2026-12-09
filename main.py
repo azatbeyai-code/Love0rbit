@@ -1061,29 +1061,34 @@ async def main():
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
     async def premium_info(message: Message):
         uid = message.from_user.id
+        lang = get_language(uid)
         if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
-            await message.answer("Avval /start orqali ro‘yxatdan o‘ting.")
+            await message.answer(tr(lang, "not_registered"))
             return
         premium_row = one("SELECT premium_until,incognito FROM users WHERE id=?", (uid,))
-        expiry = premium_row["premium_until"]
-        status = "Faol" if is_premium(uid) else "Faol emas"
-        incognito_status = "Yoqilgan" if premium_row["incognito"] and is_premium(uid) else "O‘chiq"
+        expiry = premium_row["premium_until"] or "—"
+        status = tr(lang, "premium_active" if is_premium(uid) else "premium_inactive")
+        incognito_status = tr(lang, "premium_incognito_on" if premium_row["incognito"] and is_premium(uid) else "premium_incognito_off")
+        text = (
+            tr(lang, "premium_title") + "\\n"
+            + tr(lang, "premium_status_text", status=status, expiry=expiry, incognito=incognito_status)
+            + tr(lang, "premium_features") + "\\n"
+            + tr(lang, "premium_price", price=PREMIUM_PRICE_STARS, days=PREMIUM_DAYS)
+        )
         await message.answer(
-            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\nIncognito: {incognito_status}\n\n"
-            f"Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.\n"
-            f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
-            "To‘lov Telegram Stars orqali amalga oshiriladi.",
+            text,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text=f"⭐ {PREMIUM_PRICE_STARS} Stars — xarid qilish", callback_data="premium:buy")
-            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")],
-               [InlineKeyboardButton(text="🕶 Incognito rejimini yoqish/o‘chirish", callback_data="premium:incognito")]])
+                InlineKeyboardButton(text=tr(lang, "premium_buy_button", price=PREMIUM_PRICE_STARS), callback_data="premium:buy")
+            ], [InlineKeyboardButton(text=tr(lang, "premium_boost_button"), callback_data="premium:boost")],
+               [InlineKeyboardButton(text=tr(lang, "premium_incognito_button"), callback_data="premium:incognito")]])
         )
 
     @dp.callback_query(F.data == "premium:boost")
     async def premium_boost(call: CallbackQuery):
         uid = call.from_user.id
+        lang = get_language(uid)
         if not is_premium(uid):
-            await call.answer("Bu imkoniyat Premium obunachilar uchun.", show_alert=True)
+            await call.answer(tr(lang, "premium_required"), show_alert=True)
             return
         now = datetime.now(timezone.utc)
         current = one("SELECT boost_until FROM users WHERE id=?", (uid,))
@@ -1097,26 +1102,29 @@ async def main():
                 pass
         expiry = (base + timedelta(hours=24)).isoformat()
         run("UPDATE users SET boost_until=? WHERE id=?", (expiry, uid))
-        await call.answer("Profilingiz 24 soatga yuqoriga ko‘tarildi!", show_alert=True)
-        await call.message.answer(f"🚀 Profilingiz qidiruvda ustuvor ko‘rsatiladi. Amal qilish muddati: {expiry}")
+        await call.answer(tr(lang, "premium_boost_success"), show_alert=True)
+        await call.message.answer(f"🚀 {tr(lang, 'premium_boost_success')}\n{expiry}")
 
     @dp.callback_query(F.data == "premium:incognito")
     async def premium_incognito(call: CallbackQuery):
         uid = call.from_user.id
+        lang = get_language(uid)
         row = one("SELECT incognito FROM users WHERE id=? AND banned=0", (uid,))
         if not row:
-            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
             return
         currently_on = bool(row["incognito"])
         if not is_premium(uid) and not currently_on:
-            await call.answer("Incognito rejimi Premium uchun.", show_alert=True)
+            await call.answer(tr(lang, "premium_incognito_required"), show_alert=True)
             return
         new_value = 0 if currently_on else 1
         run("UPDATE users SET incognito=? WHERE id=?", (new_value, uid))
-        await call.answer("Incognito yoqildi." if new_value else "Incognito o‘chirildi.", show_alert=True)
+        await call.answer(
+            tr(lang, "premium_incognito_enabled" if new_value else "premium_incognito_disabled"),
+            show_alert=True
+        )
         await call.message.answer(
-            "🕶 Profilingiz Premium muddati davomida boshqalarga ko‘rinmaydi." if new_value
-            else "Profilingiz qidiruvda yana ko‘rinadi."
+            tr(lang, "premium_incognito_enabled" if new_value else "premium_incognito_disabled")
         )
 
     @dp.callback_query(F.data == "premium:buy")
