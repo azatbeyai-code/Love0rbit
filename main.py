@@ -75,6 +75,11 @@ for column, definition in (
     except sqlite3.OperationalError as exc:
         if "duplicate column name" not in str(exc).lower():
             raise
+try:
+    db.execute("ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'open'")
+except sqlite3.OperationalError as exc:
+    if "duplicate column name" not in str(exc).lower():
+        raise
 db.commit()
 
 
@@ -215,6 +220,9 @@ async def show_next(message: Message, user_id: int):
     if not me:
         await message.answer("Avval /start orqali anketangizni yarating.")
         return
+    if me["banned"]:
+        await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+        return
     candidate = one("""
       SELECT u.* FROM users u
       WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.age >= 18
@@ -239,7 +247,7 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 ORDER BY u.name
+      WHERE u.active=1 AND u.banned=0 ORDER BY u.name
     """, (user_id, user_id))
     if not rows:
         await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
@@ -263,23 +271,6 @@ async def main():
             await message.answer("💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", reply_markup=main_menu())
         else:
             await start_registration(message, state)
-
-    @dp.message(Command("lang"))
-    async def language_menu(message: Message):
-        await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="lang:uz")],
-            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")],
-            [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en")],
-        ]))
-
-    @dp.callback_query(F.data.startswith("lang:"))
-    async def set_language(call: CallbackQuery):
-        lang = call.data.split(":", 1)[1]
-        if lang not in {"uz", "ru", "en"}:
-            await call.answer("Noto‘g‘ri til", show_alert=True)
-            return
-        await call.answer("Til tanlandi")
-        await call.message.answer({"uz":"🇺🇿 O‘zbek tili tanlandi.","ru":"🇷🇺 Выбран русский язык.","en":"🇬🇧 English selected."}[lang])
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -396,7 +387,7 @@ async def main():
         rows = all_rows("""
             SELECT u.* FROM users u
             JOIN likes l ON l.liker=u.id AND l.liked=?
-            WHERE u.active=1
+            WHERE u.active=1 AND u.banned=0
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
             ORDER BY l.created_at DESC LIMIT 30
@@ -537,7 +528,7 @@ async def main():
         if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND age>=18", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
-        if not one("SELECT id FROM users WHERE id=? AND active=1", (uid,)):
+        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0", (uid,)):
             await call.answer("Avval profilingizni faollashtiring.", show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
@@ -581,7 +572,7 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 ORDER BY u.name""", (uid, uid))
+          WHERE u.active=1 AND u.banned=0 ORDER BY u.name""", (uid, uid))
         if not rows:
             await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
             return
@@ -615,6 +606,14 @@ async def main():
             await state.clear()
             return
         if message.text and message.text.startswith("/"):
+            return
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            await state.clear()
+            return
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (target,)):
+            await message.answer("Bu profil hozir mavjud emas.")
+            await state.clear()
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (message.from_user.id, target, target, message.from_user.id)):
             await message.answer("Bu foydalanuvchi bilan aloqa cheklangan.")
@@ -805,6 +804,10 @@ async def main():
             target = int(action.split(":", 1)[1])
             run("UPDATE users SET banned=1,active=0,banned_reason='Moderator decision' WHERE id=?", (target,))
             await call.message.answer(f"Akkaunt {target} cheklab qo‘yildi.")
+        elif action.startswith("unban:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET banned=0,active=1,banned_reason='' WHERE id=?", (target,))
+            await call.message.answer(f"Akkaunt {target} qayta faollashtirildi.")
         elif action.startswith("close:"):
             report_id = int(action.split(":", 1)[1])
             run("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
