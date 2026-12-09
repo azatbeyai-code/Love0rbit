@@ -59,6 +59,9 @@ jobs:
 
           snapshot = main.create_database_snapshot()
           assert snapshot.startswith(b"SQLite format 3\x00"), "Database backup must be a valid SQLite image"
+          valid, reason = main.validate_database_snapshot(snapshot)
+          assert valid, reason
+          assert not main.validate_database_snapshot(b"not a database")[0]
           assert main.allow_action(-999, "ci", 1, 60)
           assert not main.allow_action(-999, "ci", 1, 60)
           print("database migrations, support tables, Drive defaults, discovery, backup and rate limits OK")
