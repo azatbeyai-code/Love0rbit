@@ -199,10 +199,21 @@ def run(sql, args=()):
     return cur
 
 
+def normalize_sqlite_snapshot(content: bytes) -> bytes:
+    """Convert a consistent WAL-format image to a standalone rollback-journal image."""
+    if len(content) >= 20 and content[:16] == b"SQLite format 3\\x00" and content[18] == 2 and content[19] == 2:
+        normalized = bytearray(content)
+        normalized[18] = 1
+        normalized[19] = 1
+        return bytes(normalized)
+    return content
+
+
 def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
     """Reject corrupt or structurally unsafe SQLite backups before restoring."""
     if not content or len(content) > MAX_RESTORE_BYTES:
         return False, "Backup file is empty or exceeds the supported size limit."
+    content = normalize_sqlite_snapshot(content)
     candidate = sqlite3.connect(":memory:")
     try:
         candidate.deserialize(content)
@@ -1964,7 +1975,7 @@ async def main():
         buffer = io.BytesIO()
         try:
             await bot.download(document.file_id, destination=buffer)
-            content = buffer.getvalue()
+            content = normalize_sqlite_snapshot(buffer.getvalue())
             valid, reason = validate_database_snapshot(content)
             if not valid:
                 await message.answer(f"❌ Zaxira fayli qabul qilinmadi: {escape(reason)}")
