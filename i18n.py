@@ -297,6 +297,29 @@ TEXTS.update({
     "gender_female": {"uz": "Ayol", "ru": "Женщина", "en": "Female"},
 })
 
+TEXTS.update({
+    "chat_mutual_required": {
+        "uz": "Faqat o‘zaro match bilan yozishish mumkin.",
+        "ru": "Переписка доступна только после взаимного совпадения.",
+        "en": "You can chat only after a mutual match.",
+    },
+    "chat_intro": {
+        "uz": "💬 {name} bilan maxfiy suhbat. Xabarlaringiz bot orqali yetkaziladi. To‘xtatish: /stopchat",
+        "ru": "💬 Личный чат с {name}. Сообщения доставляются через бота. Завершить: /stopchat",
+        "en": "💬 Private chat with {name}. Messages are relayed by the bot. Stop: /stopchat",
+    },
+    "chat_blocked": {
+        "uz": "Bu foydalanuvchi bilan aloqa cheklangan.",
+        "ru": "Связь с этим пользователем ограничена.",
+        "en": "Contact with this user is restricted.",
+    },
+    "chat_target_missing": {
+        "uz": "Bu profil hozir mavjud emas.",
+        "ru": "Этот профиль сейчас недоступен.",
+        "en": "This profile is no longer available.",
+    },
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
