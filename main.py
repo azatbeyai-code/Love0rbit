@@ -1084,28 +1084,37 @@ async def main():
     async def premium_payment_success(message: Message):
         payment = message.successful_payment
         uid = message.from_user.id
-        if one("SELECT id FROM payments WHERE telegram_charge_id=?", (payment.telegram_payment_charge_id,)):
-            await message.answer("Bu to‘lov avval qayta ishlangan.")
-            return
+        lang = get_language(uid)
         if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
             logging.warning("Unexpected payment payload for user %s", uid)
-            await message.answer(tr(get_language(uid), "payment_review"))
+            await message.answer(tr(lang, "payment_review"))
             return
-        existing = one("SELECT premium_until FROM users WHERE id=?", (uid,))
         base = datetime.now(timezone.utc)
-        if existing and existing["premium_until"]:
-            try:
-                previous = datetime.fromisoformat(existing["premium_until"])
-                if previous > base:
-                    base = previous
-            except ValueError:
-                pass
-        expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
-        run("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
-        run("INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) VALUES(?,?,?,?,?,?)",
-            (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
-             payment.total_amount, payment.currency, datetime.now(timezone.utc).isoformat()))
-        lang = get_language(uid)
+        try:
+            with db:
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
+                     payment.total_amount, payment.currency, base.isoformat()),
+                )
+                if inserted.rowcount == 0:
+                    await message.answer("Bu to‘lov avval qayta ishlangan.")
+                    return
+                existing = db.execute("SELECT premium_until FROM users WHERE id=?", (uid,)).fetchone()
+                if existing and existing["premium_until"]:
+                    try:
+                        previous = datetime.fromisoformat(existing["premium_until"])
+                        if previous > base:
+                            base = previous
+                    except ValueError:
+                        pass
+                expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+                db.execute("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
+        except Exception:
+            logging.exception("Could not persist Telegram Stars payment for user %s", uid)
+            await message.answer(tr(lang, "payment_review"))
+            return
         await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
