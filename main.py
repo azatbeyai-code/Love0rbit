@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
     InlineKeyboardMarkup, InlineKeyboardButton
@@ -31,7 +32,12 @@ db.executescript("""
 CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY, name TEXT, age INTEGER, gender TEXT, looking_for TEXT,
  city TEXT, bio TEXT, photo_id TEXT, active INTEGER NOT NULL DEFAULT 1,
- created_at TEXT NOT NULL
+ created_at TEXT NOT NULL,
+ min_age INTEGER NOT NULL DEFAULT 18,
+ max_age INTEGER NOT NULL DEFAULT 99,
+ search_city TEXT NOT NULL DEFAULT '',
+ banned INTEGER NOT NULL DEFAULT 0,
+ banned_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -47,7 +53,11 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 CREATE TABLE IF NOT EXISTS reports (
  id INTEGER PRIMARY KEY AUTOINCREMENT, reporter INTEGER NOT NULL,
- reported INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL
+ reported INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open'
+);
+CREATE TABLE IF NOT EXISTS fsm_data (
+ storage_key TEXT PRIMARY KEY, state TEXT, data TEXT NOT NULL DEFAULT '{}'
 );
 """)
 db.commit()
@@ -57,6 +67,8 @@ for column, definition in (
     ("min_age", "INTEGER NOT NULL DEFAULT 18"),
     ("max_age", "INTEGER NOT NULL DEFAULT 99"),
     ("search_city", "TEXT NOT NULL DEFAULT ''"),
+    ("banned", "INTEGER NOT NULL DEFAULT 0"),
+    ("banned_reason", "TEXT NOT NULL DEFAULT ''"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -78,6 +90,46 @@ def run(sql, args=()):
     cur = db.execute(sql, args)
     db.commit()
     return cur
+
+
+class SQLiteFSMStorage(BaseStorage):
+    """Persist aiogram conversation state in the same SQLite database."""
+    @staticmethod
+    def _key(key: StorageKey) -> str:
+        return ":".join(str(getattr(key, field, "")) for field in (
+            "bot_id", "chat_id", "user_id", "thread_id", "business_connection_id", "destiny"
+        ))
+
+    async def close(self) -> None:
+        return None
+
+    async def get_state(self, key: StorageKey):
+        row = one("SELECT state FROM fsm_data WHERE storage_key=?", (self._key(key),))
+        return row["state"] if row else None
+
+    async def set_state(self, key: StorageKey, state=None) -> None:
+        value = state.state if isinstance(state, State) else state
+        storage_key = self._key(key)
+        run("INSERT INTO fsm_data(storage_key,state,data) VALUES(?,?, '{}') "
+            "ON CONFLICT(storage_key) DO UPDATE SET state=excluded.state",
+            (storage_key, value))
+
+    async def get_data(self, key: StorageKey) -> dict:
+        row = one("SELECT data FROM fsm_data WHERE storage_key=?", (self._key(key),))
+        if not row:
+            return {}
+        try:
+            value = json.loads(row["data"])
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    async def set_data(self, key: StorageKey, data: dict) -> None:
+        storage_key = self._key(key)
+        encoded = json.dumps(data, ensure_ascii=False)
+        run("INSERT INTO fsm_data(storage_key,state,data) VALUES(?,NULL,?) "
+            "ON CONFLICT(storage_key) DO UPDATE SET data=excluded.data",
+            (storage_key, encoded))
 
 
 def main_menu():
@@ -165,7 +217,7 @@ async def show_next(message: Message, user_id: int):
         return
     candidate = one("""
       SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.age >= 18
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.age >= 18
       AND u.age BETWEEN ? AND ?
       AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
@@ -175,7 +227,7 @@ async def show_next(message: Message, user_id: int):
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
+          me["gender"], me["gender"], me["looking_for"], me["looking_for"],
           user_id, user_id, user_id, user_id))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
@@ -199,15 +251,35 @@ async def show_matches(message: Message, user_id: int):
 
 async def main():
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=SQLiteFSMStorage())
 
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
+        if u and u["banned"]:
+            await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
+            return
         if u:
             await message.answer("💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", reply_markup=main_menu())
         else:
             await start_registration(message, state)
+
+    @dp.message(Command("lang"))
+    async def language_menu(message: Message):
+        await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="lang:uz")],
+            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="lang:ru")],
+            [InlineKeyboardButton(text="🇬🇧 English", callback_data="lang:en")],
+        ]))
+
+    @dp.callback_query(F.data.startswith("lang:"))
+    async def set_language(call: CallbackQuery):
+        lang = call.data.split(":", 1)[1]
+        if lang not in {"uz", "ru", "en"}:
+            await call.answer("Noto‘g‘ri til", show_alert=True)
+            return
+        await call.answer("Til tanlandi")
+        await call.message.answer({"uz":"🇺🇿 O‘zbek tili tanlandi.","ru":"🇷🇺 Выбран русский язык.","en":"🇬🇧 English selected."}[lang])
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -694,8 +766,53 @@ async def main():
             return
         users = one("SELECT COUNT(*) n FROM users")["n"]
         active = one("SELECT COUNT(*) n FROM users WHERE active=1")["n"]
-        reports = one("SELECT COUNT(*) n FROM reports")["n"]
-        await message.answer(f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\nShikoyatlar: {reports}")
+        reports = one("SELECT COUNT(*) n FROM reports WHERE status='open'")["n"]
+        banned = one("SELECT COUNT(*) n FROM users WHERE banned=1")["n"]
+        await message.answer(
+            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\n"
+            f"Ochiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
+                [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
+            ])
+        )
+
+    @dp.callback_query(F.data.startswith("admin:"))
+    async def admin_actions(call: CallbackQuery):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        action = call.data.split(":", 1)[1]
+        if action == "stats":
+            total = one("SELECT COUNT(*) n FROM users")["n"]
+            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
+            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
+            await call.message.answer(f"📊 Jami: {total}\nFaol: {active}\nO‘zaro matchlar: {matches_count}")
+        elif action == "reports":
+            rows = all_rows("SELECT id,reporter,reported,reason FROM reports WHERE status='open' ORDER BY id DESC LIMIT 10")
+            if not rows:
+                await call.message.answer("Ochiq shikoyatlar yo‘q.")
+            for row in rows:
+                await call.message.answer(
+                    f"🚩 Shikoyat #{row['id']}\nKimdan: <code>{row['reporter']}</code>\n"
+                    f"Kimga: <code>{row['reported']}</code>\nSabab: {row['reason'] or '—'}",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="⛔ Ban", callback_data=f"admin:ban:{row['reported']}"),
+                        InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:close:{row['id']}")
+                    ]])
+                )
+        elif action.startswith("ban:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET banned=1,active=0,banned_reason='Moderator decision' WHERE id=?", (target,))
+            await call.message.answer(f"Akkaunt {target} cheklab qo‘yildi.")
+        elif action.startswith("close:"):
+            report_id = int(action.split(":", 1)[1])
+            run("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
+            await call.message.answer(f"Shikoyat #{report_id} yopildi.")
+        else:
+            await call.answer("Noma’lum amal", show_alert=True)
+            return
+        await call.answer()
 
     @dp.message()
     async def fallback(message: Message):
