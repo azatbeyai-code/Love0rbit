@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -9,7 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
     InlineKeyboardMarkup, InlineKeyboardButton
@@ -27,11 +28,18 @@ if not TOKEN:
 db = sqlite3.connect(DB_PATH)
 db.row_factory = sqlite3.Row
 db.execute("PRAGMA foreign_keys = ON")
+db.execute("PRAGMA journal_mode = WAL")
+db.execute("PRAGMA busy_timeout = 5000")
 db.executescript("""
 CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY, name TEXT, age INTEGER, gender TEXT, looking_for TEXT,
  city TEXT, bio TEXT, photo_id TEXT, active INTEGER NOT NULL DEFAULT 1,
- created_at TEXT NOT NULL
+ created_at TEXT NOT NULL,
+ min_age INTEGER NOT NULL DEFAULT 18,
+ max_age INTEGER NOT NULL DEFAULT 99,
+ search_city TEXT NOT NULL DEFAULT '',
+ banned INTEGER NOT NULL DEFAULT 0,
+ banned_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -47,9 +55,33 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 CREATE TABLE IF NOT EXISTS reports (
  id INTEGER PRIMARY KEY AUTOINCREMENT, reporter INTEGER NOT NULL,
- reported INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL
+ reported INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open'
+);
+CREATE TABLE IF NOT EXISTS fsm_data (
+ storage_key TEXT PRIMARY KEY, state TEXT, data TEXT NOT NULL DEFAULT '{}'
 );
 """)
+db.commit()
+
+# Non-destructive upgrades for databases created by earlier bot versions.
+for column, definition in (
+    ("min_age", "INTEGER NOT NULL DEFAULT 18"),
+    ("max_age", "INTEGER NOT NULL DEFAULT 99"),
+    ("search_city", "TEXT NOT NULL DEFAULT ''"),
+    ("banned", "INTEGER NOT NULL DEFAULT 0"),
+    ("banned_reason", "TEXT NOT NULL DEFAULT ''"),
+):
+    try:
+        db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc).lower():
+            raise
+try:
+    db.execute("ALTER TABLE reports ADD COLUMN status TEXT NOT NULL DEFAULT 'open'")
+except sqlite3.OperationalError as exc:
+    if "duplicate column name" not in str(exc).lower():
+        raise
 db.commit()
 
 
@@ -65,6 +97,46 @@ def run(sql, args=()):
     cur = db.execute(sql, args)
     db.commit()
     return cur
+
+
+class SQLiteFSMStorage(BaseStorage):
+    """Persist aiogram conversation state in the same SQLite database."""
+    @staticmethod
+    def _key(key: StorageKey) -> str:
+        return ":".join(str(getattr(key, field, "")) for field in (
+            "bot_id", "chat_id", "user_id", "thread_id", "business_connection_id", "destiny"
+        ))
+
+    async def close(self) -> None:
+        return None
+
+    async def get_state(self, key: StorageKey):
+        row = one("SELECT state FROM fsm_data WHERE storage_key=?", (self._key(key),))
+        return row["state"] if row else None
+
+    async def set_state(self, key: StorageKey, state=None) -> None:
+        value = state.state if isinstance(state, State) else state
+        storage_key = self._key(key)
+        run("INSERT INTO fsm_data(storage_key,state,data) VALUES(?,?, '{}') "
+            "ON CONFLICT(storage_key) DO UPDATE SET state=excluded.state",
+            (storage_key, value))
+
+    async def get_data(self, key: StorageKey) -> dict:
+        row = one("SELECT data FROM fsm_data WHERE storage_key=?", (self._key(key),))
+        if not row:
+            return {}
+        try:
+            value = json.loads(row["data"])
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
+    async def set_data(self, key: StorageKey, data: dict) -> None:
+        storage_key = self._key(key)
+        encoded = json.dumps(data, ensure_ascii=False)
+        run("INSERT INTO fsm_data(storage_key,state,data) VALUES(?,NULL,?) "
+            "ON CONFLICT(storage_key) DO UPDATE SET data=excluded.data",
+            (storage_key, encoded))
 
 
 def main_menu():
@@ -97,6 +169,20 @@ class ChatFlow(StatesGroup):
 
 class ReportFlow(StatesGroup):
     reason = State()
+
+
+class ProfileEdit(StatesGroup):
+    name = State()
+    age = State()
+    city = State()
+    bio = State()
+    photo = State()
+
+
+class FilterEdit(StatesGroup):
+    min_age = State()
+    max_age = State()
+    city = State()
 
 
 def profile_text(u):
@@ -137,16 +223,22 @@ async def show_next(message: Message, user_id: int):
     if not me:
         await message.answer("Avval /start orqali anketangizni yarating.")
         return
+    if me["banned"]:
+        await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+        return
     candidate = one("""
       SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.age >= 18
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.age >= 18
+      AND u.age BETWEEN ? AND ?
+      AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
       AND ( ?='all' OR u.looking_for IN (?, 'all') )
       AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
       AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY RANDOM() LIMIT 1
-    """, (user_id, me["looking_for"], me["looking_for"], me["gender"], me["gender"],
+    """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
+          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
           user_id, user_id, user_id, user_id))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
@@ -158,7 +250,7 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 ORDER BY u.name
+      WHERE u.active=1 AND u.banned=0 ORDER BY u.name
     """, (user_id, user_id))
     if not rows:
         await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
@@ -170,11 +262,14 @@ async def show_matches(message: Message, user_id: int):
 
 async def main():
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=SQLiteFSMStorage())
 
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
+        if u and u["banned"]:
+            await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
+            return
         if u:
             await message.answer("💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", reply_markup=main_menu())
         else:
@@ -295,7 +390,7 @@ async def main():
         rows = all_rows("""
             SELECT u.* FROM users u
             JOIN likes l ON l.liker=u.id AND l.liked=?
-            WHERE u.active=1
+            WHERE u.active=1 AND u.banned=0
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
             ORDER BY l.created_at DESC LIMIT 30
@@ -330,17 +425,85 @@ async def main():
 
     @dp.message(F.text == "🎯 Qidiruv filtri")
     async def search_filters(message: Message):
-        u = one("SELECT city,looking_for FROM users WHERE id=?", (message.from_user.id,))
+        u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (message.from_user.id,))
         if not u:
             await message.answer("Avval /start orqali anketangizni yarating.")
             return
         preference = "Farqi yo‘q" if u["looking_for"] == "all" else u["looking_for"]
+        city = u["search_city"] or "Barcha shaharlar"
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🎂 Yosh oralig‘ini o‘zgartirish", callback_data="filter:age")],
+            [InlineKeyboardButton(text="📍 Shaharni tanlash", callback_data="filter:city")],
+            [InlineKeyboardButton(text="♻️ Filtrlarni tozalash", callback_data="filter:reset")],
+        ])
         await message.answer(
-            "🎯 <b>Joriy qidiruv sozlamalari</b>\n"
-            f"Shahar: {u['city']}\n"
-            f"Kimni qidirish: {preference}\n\n"
-            "Bu versiyada shahar va yosh oralig‘ini tahrirlash hali yoqilmagan."
+            "🎯 <b>Qidiruv filtrlari</b>\n\n"
+            f"Yosh: {u['min_age']}–{u['max_age']}\n"
+            f"Shahar: {city}\n"
+            f"Jins: {preference}\n\n"
+            "Filtrlar anketalarni ko‘rishda qo‘llanadi.",
+            reply_markup=kb
         )
+
+    @dp.callback_query(F.data == "filter:age")
+    async def filter_age_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(FilterEdit.min_age)
+        await call.message.answer("Eng kichik yoshni kiriting (18–99):")
+        await call.answer()
+
+    @dp.message(FilterEdit.min_age)
+    async def filter_min_age(message: Message, state: FSMContext):
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            return
+        if not 18 <= value <= 99:
+            await message.answer("Eng kichik yosh 18–99 oralig‘ida bo‘lishi kerak.")
+            return
+        await state.update_data(min_age=value)
+        await state.set_state(FilterEdit.max_age)
+        await message.answer("Eng katta yoshni kiriting:")
+
+    @dp.message(FilterEdit.max_age)
+    async def filter_max_age(message: Message, state: FSMContext):
+        try:
+            maximum = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            return
+        data = await state.get_data()
+        minimum = data["min_age"]
+        if not minimum <= maximum <= 99:
+            await message.answer(f"Eng katta yosh {minimum}–99 oralig‘ida bo‘lishi kerak.")
+            return
+        run("UPDATE users SET min_age=?,max_age=? WHERE id=?", (minimum, maximum, message.from_user.id))
+        await state.clear()
+        await message.answer(f"✅ Yosh filtri saqlandi: {minimum}–{maximum}.", reply_markup=main_menu())
+
+    @dp.callback_query(F.data == "filter:city")
+    async def filter_city_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(FilterEdit.city)
+        await call.message.answer("Qidiriladigan shahar nomini yozing. Barcha shaharlar uchun «0» yuboring:")
+        await call.answer()
+
+    @dp.message(FilterEdit.city)
+    async def filter_city_save(message: Message, state: FSMContext):
+        city = (message.text or "").strip()
+        if city == "0":
+            city = ""
+        elif not 2 <= len(city) <= 50:
+            await message.answer("Shahar nomi 2–50 belgi bo‘lsin yoki «0» yuboring.")
+            return
+        run("UPDATE users SET search_city=? WHERE id=?", (city, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Shahar filtri saqlandi: " + (city or "barcha shaharlar"), reply_markup=main_menu())
+
+    @dp.callback_query(F.data == "filter:reset")
+    async def filter_reset(call: CallbackQuery):
+        run("UPDATE users SET min_age=18,max_age=99,search_city='' WHERE id=?", (call.from_user.id,))
+        await call.message.answer("♻️ Qidiruv filtrlari tozalandi.")
+        await call.answer("Saqlandi")
 
     @dp.message(F.text == "👑 Premium")
     async def premium_info(message: Message):
@@ -368,7 +531,7 @@ async def main():
         if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND age>=18", (target,)):
             await call.answer("Bu anketa mavjud emas.", show_alert=True)
             return
-        if not one("SELECT id FROM users WHERE id=? AND active=1", (uid,)):
+        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0", (uid,)):
             await call.answer("Avval profilingizni faollashtiring.", show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
@@ -412,7 +575,7 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 ORDER BY u.name""", (uid, uid))
+          WHERE u.active=1 AND u.banned=0 ORDER BY u.name""", (uid, uid))
         if not rows:
             await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
             return
@@ -446,6 +609,14 @@ async def main():
             await state.clear()
             return
         if message.text and message.text.startswith("/"):
+            return
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            await state.clear()
+            return
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (target,)):
+            await message.answer("Bu profil hozir mavjud emas.")
+            await state.clear()
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (message.from_user.id, target, target, message.from_user.id)):
             await message.answer("Bu foydalanuvchi bilan aloqa cheklangan.")
@@ -495,6 +666,94 @@ async def main():
             await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False)
+        await message.answer(
+            "Profilingizni tahrirlash:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="✏️ Ism", callback_data="profile_edit:name"),
+                 InlineKeyboardButton(text="🎂 Yosh", callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text="📍 Shahar", callback_data="profile_edit:city"),
+                 InlineKeyboardButton(text="📝 Tavsif", callback_data="profile_edit:bio")],
+                [InlineKeyboardButton(text="🖼 Suratni almashtirish", callback_data="profile_edit:photo")],
+            ])
+        )
+
+    @dp.callback_query(F.data.startswith("profile_edit:"))
+    async def profile_edit_start(call: CallbackQuery, state: FSMContext):
+        field = call.data.split(":", 1)[1]
+        prompts = {
+            "name": ("Ismingizni kiriting (2–30 belgi):", ProfileEdit.name),
+            "age": ("Yoshingizni kiriting (18–99):", ProfileEdit.age),
+            "city": ("Shahar nomini kiriting (2–50 belgi):", ProfileEdit.city),
+            "bio": ("O‘zingiz haqingizda yozing (10–300 belgi):", ProfileEdit.bio),
+            "photo": ("Yangi profil suratingizni yuboring. Olib tashlash uchun /removephoto yozing:", ProfileEdit.photo),
+        }
+        if field not in prompts:
+            await call.answer("Noma’lum bo‘lim.", show_alert=True)
+            return
+        prompt, next_state = prompts[field]
+        await state.set_state(next_state)
+        await call.message.answer(prompt + "\nBekor qilish: /cancel")
+        await call.answer()
+
+    @dp.message(ProfileEdit.name)
+    async def profile_edit_name(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 30:
+            await message.answer("Ism 2–30 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET name=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Ismingiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.age)
+    async def profile_edit_age(message: Message, state: FSMContext):
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting.")
+            return
+        if not 18 <= value <= 99:
+            await message.answer("LoveOrbit faqat 18+ foydalanuvchilar uchun. Yosh 18–99 bo‘lsin.")
+            return
+        run("UPDATE users SET age=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Yoshingiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.city)
+    async def profile_edit_city(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 50:
+            await message.answer("Shahar nomi 2–50 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET city=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Shahringiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.photo, F.photo)
+    async def profile_edit_photo(message: Message, state: FSMContext):
+        run("UPDATE users SET photo_id=? WHERE id=?", (message.photo[-1].file_id, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Profil surati yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.photo, Command("removephoto"))
+    async def profile_remove_photo(message: Message, state: FSMContext):
+        run("UPDATE users SET photo_id=NULL WHERE id=?", (message.from_user.id,))
+        await state.clear()
+        await message.answer("Profil surat olib tashlandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.photo)
+    async def profile_photo_invalid(message: Message):
+        await message.answer("Iltimos, rasm yuboring yoki /removephoto buyrug‘ini yozing.")
+
+    @dp.message(ProfileEdit.bio)
+    async def profile_edit_bio(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 10 <= len(value) <= 300:
+            await message.answer("Tavsif 10–300 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET bio=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Tavsifingiz yangilandi.", reply_markup=main_menu())
 
     @dp.message(F.text == "🙈 Profilni yashirish")
     async def hide_profile(message: Message):
@@ -503,6 +762,9 @@ async def main():
 
     @dp.message(Command("show"))
     async def show_profile(message: Message):
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+            return
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
 
@@ -527,8 +789,57 @@ async def main():
             return
         users = one("SELECT COUNT(*) n FROM users")["n"]
         active = one("SELECT COUNT(*) n FROM users WHERE active=1")["n"]
-        reports = one("SELECT COUNT(*) n FROM reports")["n"]
-        await message.answer(f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\nShikoyatlar: {reports}")
+        reports = one("SELECT COUNT(*) n FROM reports WHERE status='open'")["n"]
+        banned = one("SELECT COUNT(*) n FROM users WHERE banned=1")["n"]
+        await message.answer(
+            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol profil: {active}\n"
+            f"Ochiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
+                [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
+            ])
+        )
+
+    @dp.callback_query(F.data.startswith("admin:"))
+    async def admin_actions(call: CallbackQuery):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        action = call.data.split(":", 1)[1]
+        if action == "stats":
+            total = one("SELECT COUNT(*) n FROM users")["n"]
+            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
+            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
+            await call.message.answer(f"📊 Jami: {total}\nFaol: {active}\nO‘zaro matchlar: {matches_count}")
+        elif action == "reports":
+            rows = all_rows("SELECT id,reporter,reported,reason FROM reports WHERE status='open' ORDER BY id DESC LIMIT 10")
+            if not rows:
+                await call.message.answer("Ochiq shikoyatlar yo‘q.")
+            for row in rows:
+                await call.message.answer(
+                    f"🚩 Shikoyat #{row['id']}\nKimdan: <code>{row['reporter']}</code>\n"
+                    f"Kimga: <code>{row['reported']}</code>\nSabab: {row['reason'] or '—'}",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="⛔ Ban", callback_data=f"admin:ban:{row['reported']}"),
+                        InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:close:{row['id']}")
+                    ]])
+                )
+        elif action.startswith("ban:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET banned=1,active=0,banned_reason='Moderator decision' WHERE id=?", (target,))
+            await call.message.answer(f"Akkaunt {target} cheklab qo‘yildi.")
+        elif action.startswith("unban:"):
+            target = int(action.split(":", 1)[1])
+            run("UPDATE users SET banned=0,active=1,banned_reason='' WHERE id=?", (target,))
+            await call.message.answer(f"Akkaunt {target} qayta faollashtirildi.")
+        elif action.startswith("close:"):
+            report_id = int(action.split(":", 1)[1])
+            run("UPDATE reports SET status='closed' WHERE id=?", (report_id,))
+            await call.message.answer(f"Shikoyat #{report_id} yopildi.")
+        else:
+            await call.answer("Noma’lum amal", show_alert=True)
+            return
+        await call.answer()
 
     @dp.message()
     async def fallback(message: Message):
