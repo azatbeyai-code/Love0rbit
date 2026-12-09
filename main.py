@@ -1692,6 +1692,7 @@ async def main():
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
                 [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
                 [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
+                [InlineKeyboardButton(text="♻️ Bazani tiklash", callback_data="admin:restore")],
             ])
         )
 
@@ -1706,6 +1707,12 @@ async def main():
             await state.set_state(AdminBroadcast.message)
         elif action == "backup":
             await send_admin_backup(call.message, bot)
+        elif action == "restore":
+            await state.set_state(RestoreFlow.upload)
+            await call.message.answer(
+                "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
+                "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
+            )
         elif action == "support":
             rows = all_rows("SELECT id,user_id,username,display_name,message,created_at FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 20")
             if not rows:
@@ -1865,6 +1872,109 @@ async def main():
             logging.exception("Support reply delivery failed for ticket %s", ticket_id)
             await message.answer("Javob foydalanuvchiga yetkazilmadi. Qayta urinib ko‘ring.")
         await state.clear()
+
+    @dp.message(Command("restore"))
+    async def restore_command(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        await state.set_state(RestoreFlow.upload)
+        await message.answer(
+            "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
+            "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
+        )
+
+    @dp.message(RestoreFlow.upload, F.document)
+    async def restore_upload(message: Message, state: FSMContext):
+        uid = message.from_user.id
+        if uid not in ADMIN_IDS:
+            await state.clear()
+            return
+        document = message.document
+        filename = (document.file_name or "").lower()
+        if not filename.endswith((".sqlite3", ".sqlite", ".db")):
+            await message.answer("Faqat .sqlite3, .sqlite yoki .db zaxira faylini yuboring.")
+            return
+        if document.file_size and document.file_size > MAX_RESTORE_BYTES:
+            await message.answer(f"Fayl hajmi {MAX_RESTORE_BYTES // (1024 * 1024)} MB dan oshmasligi kerak.")
+            return
+        buffer = io.BytesIO()
+        try:
+            await bot.download(document.file_id, destination=buffer)
+            content = buffer.getvalue()
+            valid, reason = validate_database_snapshot(content)
+            if not valid:
+                await message.answer(f"❌ Zaxira fayli qabul qilinmadi: {escape(reason)}")
+                return
+            pending_restore[uid] = content
+            await state.clear()
+            await message.answer(
+                f"✅ Zaxira tekshirildi. Hajmi: {len(content)} bayt.\n"
+                "Davom etsangiz, hozirgi baza avval alohida nusxalanadi, so‘ng yuklangan baza bilan almashtiriladi.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="♻️ Ha, bazani tiklash", callback_data="restore:confirm")],
+                    [InlineKeyboardButton(text="Bekor qilish", callback_data="restore:cancel")],
+                ])
+            )
+        except Exception as exc:
+            logging.exception("Restore backup upload failed")
+            await message.answer(f"Zaxira faylini o‘qib bo‘lmadi: {escape(str(exc)[:300])}")
+
+    @dp.callback_query(F.data == "restore:cancel")
+    async def restore_cancel(call: CallbackQuery):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        pending_restore.pop(call.from_user.id, None)
+        await call.answer("Tiklash bekor qilindi.")
+        await call.message.answer("Joriy baza o‘zgartirilmadi.")
+
+    @dp.callback_query(F.data == "restore:confirm")
+    async def restore_confirm(call: CallbackQuery):
+        uid = call.from_user.id
+        if uid not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q", show_alert=True)
+            return
+        content = pending_restore.get(uid)
+        if not content:
+            await call.answer("Tiklash fayli topilmadi. /restore ni qayta boshlang.", show_alert=True)
+            return
+        pre_restore = create_database_snapshot()
+        pre_name = f"loveorbit_pre_restore_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+        try:
+            await call.message.answer_document(
+                BufferedInputFile(pre_restore, filename=pre_name),
+                caption="🛟 Tiklashdan oldingi joriy baza nusxasi. Uni saqlab qo‘ying."
+            )
+        except Exception:
+            logging.exception("Could not send pre-restore backup")
+            await call.answer("Joriy baza nusxasini yuborib bo‘lmadi. Tiklash xavfsizlik uchun to‘xtatildi.", show_alert=True)
+            return
+        if drive_archive.configured:
+            try:
+                await upload_database_backup(pre_restore)
+            except Exception:
+                logging.exception("Pre-restore Drive backup failed; Telegram copy was already sent.")
+        source = sqlite3.connect(":memory:")
+        try:
+            source.deserialize(content)
+            db.commit()
+            source.backup(db)
+            db.commit()
+            integrity = db.execute("PRAGMA integrity_check").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise RuntimeError("Restored database integrity check failed")
+            pending_restore.pop(uid, None)
+            await call.answer("Baza tiklandi.")
+            await call.message.answer(
+                "✅ LoveOrbit bazasi tiklandi. Botni qayta ishga tushiring va asosiy bo‘limlarni tekshiring."
+            )
+        except Exception as exc:
+            logging.exception("Database restore failed")
+            await call.answer("Tiklashda xatolik yuz berdi.", show_alert=True)
+            await call.message.answer(f"Tiklash yakunlanmadi: {escape(str(exc)[:300])}")
+        finally:
+            source.close()
 
     @dp.message(Command("backup"))
     async def backup_command(message: Message):
