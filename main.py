@@ -1070,9 +1070,9 @@ async def main():
         status = tr(lang, "premium_active" if is_premium(uid) else "premium_inactive")
         incognito_status = tr(lang, "premium_incognito_on" if premium_row["incognito"] and is_premium(uid) else "premium_incognito_off")
         text = (
-            tr(lang, "premium_title") + "\\n"
+            tr(lang, "premium_title") + "\n"
             + tr(lang, "premium_status_text", status=status, expiry=expiry, incognito=incognito_status)
-            + tr(lang, "premium_features") + "\\n"
+            + tr(lang, "premium_features") + "\n"
             + tr(lang, "premium_price", price=PREMIUM_PRICE_STARS, days=PREMIUM_DAYS)
         )
         await message.answer(
