@@ -52,6 +52,19 @@ CREATE TABLE IF NOT EXISTS reports (
 """)
 db.commit()
 
+# Non-destructive upgrades for databases created by earlier bot versions.
+for column, definition in (
+    ("min_age", "INTEGER NOT NULL DEFAULT 18"),
+    ("max_age", "INTEGER NOT NULL DEFAULT 99"),
+    ("search_city", "TEXT NOT NULL DEFAULT ''"),
+):
+    try:
+        db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc).lower():
+            raise
+db.commit()
+
 
 def one(sql, args=()):
     return db.execute(sql, args).fetchone()
@@ -106,6 +119,12 @@ class ProfileEdit(StatesGroup):
     bio = State()
 
 
+class FilterEdit(StatesGroup):
+    min_age = State()
+    max_age = State()
+    city = State()
+
+
 def profile_text(u):
     return (
         f"👤 <b>{u['name']}</b>, {u['age']}\n"
@@ -147,13 +166,16 @@ async def show_next(message: Message, user_id: int):
     candidate = one("""
       SELECT u.* FROM users u
       WHERE u.id != ? AND u.active=1 AND u.age >= 18
+      AND u.age BETWEEN ? AND ?
+      AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
       AND ( ?='all' OR u.looking_for IN (?, 'all') )
       AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
       AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY RANDOM() LIMIT 1
-    """, (user_id, me["looking_for"], me["looking_for"], me["gender"], me["gender"],
+    """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
+          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
           user_id, user_id, user_id, user_id))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
@@ -337,17 +359,85 @@ async def main():
 
     @dp.message(F.text == "🎯 Qidiruv filtri")
     async def search_filters(message: Message):
-        u = one("SELECT city,looking_for FROM users WHERE id=?", (message.from_user.id,))
+        u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (message.from_user.id,))
         if not u:
             await message.answer("Avval /start orqali anketangizni yarating.")
             return
         preference = "Farqi yo‘q" if u["looking_for"] == "all" else u["looking_for"]
+        city = u["search_city"] or "Barcha shaharlar"
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🎂 Yosh oralig‘ini o‘zgartirish", callback_data="filter:age")],
+            [InlineKeyboardButton(text="📍 Shaharni tanlash", callback_data="filter:city")],
+            [InlineKeyboardButton(text="♻️ Filtrlarni tozalash", callback_data="filter:reset")],
+        ])
         await message.answer(
-            "🎯 <b>Joriy qidiruv sozlamalari</b>\n"
-            f"Shahar: {u['city']}\n"
-            f"Kimni qidirish: {preference}\n\n"
-            "Bu versiyada shahar va yosh oralig‘ini tahrirlash hali yoqilmagan."
+            "🎯 <b>Qidiruv filtrlari</b>\n\n"
+            f"Yosh: {u['min_age']}–{u['max_age']}\n"
+            f"Shahar: {city}\n"
+            f"Jins: {preference}\n\n"
+            "Filtrlar anketalarni ko‘rishda qo‘llanadi.",
+            reply_markup=kb
         )
+
+    @dp.callback_query(F.data == "filter:age")
+    async def filter_age_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(FilterEdit.min_age)
+        await call.message.answer("Eng kichik yoshni kiriting (18–99):")
+        await call.answer()
+
+    @dp.message(FilterEdit.min_age)
+    async def filter_min_age(message: Message, state: FSMContext):
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            return
+        if not 18 <= value <= 99:
+            await message.answer("Eng kichik yosh 18–99 oralig‘ida bo‘lishi kerak.")
+            return
+        await state.update_data(min_age=value)
+        await state.set_state(FilterEdit.max_age)
+        await message.answer("Eng katta yoshni kiriting:")
+
+    @dp.message(FilterEdit.max_age)
+    async def filter_max_age(message: Message, state: FSMContext):
+        try:
+            maximum = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            return
+        data = await state.get_data()
+        minimum = data["min_age"]
+        if not minimum <= maximum <= 99:
+            await message.answer(f"Eng katta yosh {minimum}–99 oralig‘ida bo‘lishi kerak.")
+            return
+        run("UPDATE users SET min_age=?,max_age=? WHERE id=?", (minimum, maximum, message.from_user.id))
+        await state.clear()
+        await message.answer(f"✅ Yosh filtri saqlandi: {minimum}–{maximum}.", reply_markup=main_menu())
+
+    @dp.callback_query(F.data == "filter:city")
+    async def filter_city_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(FilterEdit.city)
+        await call.message.answer("Qidiriladigan shahar nomini yozing. Barcha shaharlar uchun «0» yuboring:")
+        await call.answer()
+
+    @dp.message(FilterEdit.city)
+    async def filter_city_save(message: Message, state: FSMContext):
+        city = (message.text or "").strip()
+        if city == "0":
+            city = ""
+        elif not 2 <= len(city) <= 50:
+            await message.answer("Shahar nomi 2–50 belgi bo‘lsin yoki «0» yuboring.")
+            return
+        run("UPDATE users SET search_city=? WHERE id=?", (city, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Shahar filtri saqlandi: " + (city or "barcha shaharlar"), reply_markup=main_menu())
+
+    @dp.callback_query(F.data == "filter:reset")
+    async def filter_reset(call: CallbackQuery):
+        run("UPDATE users SET min_age=18,max_age=99,search_city='' WHERE id=?", (call.from_user.id,))
+        await call.message.answer("♻️ Qidiruv filtrlari tozalandi.")
+        await call.answer("Saqlandi")
 
     @dp.message(F.text == "👑 Premium")
     async def premium_info(message: Message):
