@@ -1515,9 +1515,9 @@ async def main():
     async def help_message(message: Message):
         lang = get_language(message.from_user.id)
         commands = {
-            "uz": "\\n\\n/start — boshlash\\n/show — profilni qayta ko‘rsatish\\n/stopchat — suhbatdan chiqish\\n/support — administratorga murojaat\\n/mydata — ma’lumotlarim nusxasi\\n/cancel — amalni bekor qilish",
-            "ru": "\\n\\n/start — начать\\n/show — показать анкету\\n/stopchat — завершить чат\\n/support — написать администратору\\n/mydata — мои данные\\n/cancel — отменить",
-            "en": "\\n\\n/start — start\\n/show — show profile\\n/stopchat — end chat\\n/support — contact admin\\n/mydata — my data\\n/cancel — cancel",
+            "uz": "\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/support — administratorga murojaat\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
+            "ru": "\n\n/start — начать\n/show — показать анкету\n/stopchat — завершить чат\n/support — написать администратору\n/mydata — мои данные\n/cancel — отменить",
+            "en": "\n\n/start — start\n/show — show profile\n/stopchat — end chat\n/support — contact admin\n/mydata — my data\n/cancel — cancel",
         }
         button = {"uz":"✉️ Administratorga yozish","ru":"✉️ Написать администратору","en":"✉️ Contact administrator"}[lang]
         await message.answer(
