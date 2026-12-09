@@ -1276,7 +1276,7 @@ async def main():
     @dp.callback_query(F.data.startswith("openmatch:"))
     async def open_match(call: CallbackQuery):
         target = int(call.data.split(":")[1])
-        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0", (target,))
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (call.from_user.id, target, target, call.from_user.id))
         if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
@@ -1338,7 +1338,7 @@ async def main():
             await message.answer(tr(get_language(message.from_user.id), "banned"))
             await state.clear()
             return
-        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
+        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,)):
             await message.answer(tr(get_language(message.from_user.id), "chat_target_missing"))
             await state.clear()
             return
