@@ -32,6 +32,11 @@ class GoogleDriveArchive:
         self._access_token = ""
         self._token_expires_at = 0.0
         self._lock = asyncio.Lock()
+        self._root_lock = asyncio.Lock()
+        self._user_folder_lock = asyncio.Lock()
+        self._category_folder_lock = asyncio.Lock()
+        self._user_folders: dict[int, str] = {}
+        self._category_folders: dict[tuple[int, str], str] = {}
 
     @property
     def configured(self) -> bool:
@@ -100,18 +105,36 @@ class GoogleDriveArchive:
     async def ensure_root_folder(self) -> str:
         if self.root_folder_id:
             return self.root_folder_id
-        self.root_folder_id = await self._find_folder("LoveOrbit") or await self._create_folder("LoveOrbit")
-        return self.root_folder_id
+        async with self._root_lock:
+            if not self.root_folder_id:
+                self.root_folder_id = await self._find_folder("LoveOrbit") or await self._create_folder("LoveOrbit")
+            return self.root_folder_id
 
     async def ensure_user_folder(self, user_id: int) -> str:
-        root = await self.ensure_root_folder()
-        name = f"user_{int(user_id)}"
-        return await self._find_folder(name, root) or await self._create_folder(name, root)
+        user_id = int(user_id)
+        if user_id in self._user_folders:
+            return self._user_folders[user_id]
+        async with self._user_folder_lock:
+            if user_id in self._user_folders:
+                return self._user_folders[user_id]
+            root = await self.ensure_root_folder()
+            name = f"user_{user_id}"
+            folder_id = await self._find_folder(name, root) or await self._create_folder(name, root)
+            self._user_folders[user_id] = folder_id
+            return folder_id
 
     async def ensure_category_folder(self, user_id: int, category: str) -> str:
+        safe_category = category if category in {"profile", "chat", "report", "backup"} else "other"
+        cache_key = (int(user_id), safe_category)
+        if cache_key in self._category_folders:
+            return self._category_folders[cache_key]
         user_folder = await self.ensure_user_folder(user_id)
-        safe_category = category if category in {"profile", "chat", "report"} else "other"
-        return await self._find_folder(safe_category, user_folder) or await self._create_folder(safe_category, user_folder)
+        async with self._category_folder_lock:
+            if cache_key in self._category_folders:
+                return self._category_folders[cache_key]
+            folder_id = await self._find_folder(safe_category, user_folder) or await self._create_folder(safe_category, user_folder)
+            self._category_folders[cache_key] = folder_id
+            return folder_id
 
     @staticmethod
     def _uploaded_offset(range_header: str | None) -> int:
