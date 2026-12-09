@@ -364,7 +364,10 @@ async def main():
     @dp.callback_query(F.data == "consent:accept")
     async def accept_consent(call: CallbackQuery, state: FSMContext):
         uid = call.from_user.id
-        run("UPDATE users SET consent_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), uid))
+        now = datetime.now(timezone.utc).isoformat()
+        run("INSERT INTO users(id,created_at,consent_at,last_seen) VALUES(?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET consent_at=excluded.consent_at,last_seen=excluded.last_seen",
+            (uid, now, now, now))
         await call.answer("Rozilik saqlandi")
         if one("SELECT id FROM users WHERE id=?", (uid,)):
             await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu())
@@ -414,6 +417,7 @@ async def main():
             return
         if age < 18:
             await message.answer("Kechirasiz, Love0rbit faqat 18 yoshdan kattalar uchun.")
+            run("DELETE FROM users WHERE id=? AND name IS NULL", (message.from_user.id,))
             await state.clear()
             return
         if age > 99:
@@ -470,9 +474,14 @@ async def main():
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
         data = await state.get_data()
-        run("INSERT OR REPLACE INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at) VALUES(?,?,?,?,?,?,?,?,1,?)",
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
-             data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat()))
+             data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
+             one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
+             datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz yaratildi!", reply_markup=main_menu())
 
@@ -480,9 +489,14 @@ async def main():
     async def reg_photo(message: Message, state: FSMContext):
         data = await state.get_data()
         photo_id = message.photo[-1].file_id
-        run("INSERT OR REPLACE INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at) VALUES(?,?,?,?,?,?,?,?,1,?)",
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen",
             (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
-             data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat()))
+             data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
+             one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
+             datetime.now(timezone.utc).isoformat()))
         await state.clear()
         await message.answer("✅ Anketangiz tayyor! Endi tanishuvni boshlashingiz mumkin.", reply_markup=main_menu())
 
@@ -619,6 +633,39 @@ async def main():
         run("UPDATE users SET min_age=18,max_age=99,search_city='' WHERE id=?", (call.from_user.id,))
         await call.message.answer("♻️ Qidiruv filtrlari tozalandi.")
         await call.answer("Saqlandi")
+
+    @dp.pre_checkout_query()
+    async def approve_stars_payment(query):
+        payload = query.invoice_payload or ""
+        expected_prefix = f"loveorbit-premium:{query.from_user.id}:"
+        if not payload.startswith(expected_prefix) or query.currency != "XTR" or query.total_amount != PREMIUM_PRICE_STARS:
+            await query.answer(ok=False, error_message="To‘lov ma’lumotlari noto‘g‘ri. Qayta urinib ko‘ring.")
+            return
+        await query.answer(ok=True)
+
+    @dp.message(F.successful_payment)
+    async def premium_payment_success(message: Message):
+        payment = message.successful_payment
+        uid = message.from_user.id
+        if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
+            logging.warning("Unexpected payment payload for user %s", uid)
+            await message.answer("To‘lov qabul qilindi, lekin obunani tekshirish uchun yordam xizmatiga murojaat qiling.")
+            return
+        existing = one("SELECT premium_until FROM users WHERE id=?", (uid,))
+        base = datetime.now(timezone.utc)
+        if existing and existing["premium_until"]:
+            try:
+                previous = datetime.fromisoformat(existing["premium_until"])
+                if previous > base:
+                    base = previous
+            except ValueError:
+                pass
+        expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+        run("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
+        run("INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) VALUES(?,?,?,?,?,?)",
+            (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
+             payment.total_amount, payment.currency, datetime.now(timezone.utc).isoformat()))
+        await message.answer(f"🎉 Premium faollashtirildi! Amal qilish muddati: {expiry}", reply_markup=main_menu(get_language(uid)))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
     async def premium_info(message: Message):
@@ -958,12 +1005,15 @@ async def main():
         )
 
     @dp.callback_query(F.data.startswith("admin:"))
-    async def admin_actions(call: CallbackQuery):
+    async def admin_actions(call: CallbackQuery, state: FSMContext):
         if call.from_user.id not in ADMIN_IDS:
             await call.answer("Ruxsat yo‘q", show_alert=True)
             return
         action = call.data.split(":", 1)[1]
-        if action == "stats":
+        if action == "broadcast":
+            await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
+            await state.set_state(AdminBroadcast.message)
+        elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
@@ -997,6 +1047,24 @@ async def main():
             await call.answer("Noma’lum amal", show_alert=True)
             return
         await call.answer()
+
+    @dp.message(AdminBroadcast.message)
+    async def admin_broadcast_send(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await state.clear()
+            return
+        if message.text and message.text.startswith("/"):
+            return
+        recipients = all_rows("SELECT id FROM users WHERE banned=0 AND consent_at IS NOT NULL")
+        sent = failed = 0
+        for row in recipients:
+            try:
+                await bot.copy_message(row["id"], message.chat.id, message.message_id)
+                sent += 1
+            except Exception:
+                failed += 1
+        await state.clear()
+        await message.answer(f"📣 Tarqatish yakunlandi. Yuborildi: {sent}; yetkazilmadi: {failed}.")
 
     @dp.message()
     async def fallback(message: Message):
