@@ -292,6 +292,11 @@ TEXTS.update({
     "filter_saved": {"uz": "Saqlandi", "ru": "Сохранено", "en": "Saved"},
 })
 
+TEXTS.update({
+    "gender_male": {"uz": "Erkak", "ru": "Мужчина", "en": "Male"},
+    "gender_female": {"uz": "Ayol", "ru": "Женщина", "en": "Female"},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
