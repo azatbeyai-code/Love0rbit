@@ -27,7 +27,7 @@ PREMIUM_DAYS = max(1, int(os.getenv("PREMIUM_DAYS", "30")))
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
 PRIVACY_URL = os.getenv("PRIVACY_URL", "")
 TERMS_URL = os.getenv("TERMS_URL", "")
-ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "5194191346").split(",") if x.strip().isdigit()}
+ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN is missing. Add it to the environment variables.")
