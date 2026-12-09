@@ -210,6 +210,16 @@ def get_language(user_id: int) -> str:
     return row["language"] if row and row["language"] in {"uz", "ru", "en"} else "uz"
 
 
+def consent_keyboard(lang="uz"):
+    agree = {"uz":"✅ Roziman", "ru":"✅ Принимаю", "en":"✅ I agree"}.get(lang, "✅ Roziman")
+    rows = [[InlineKeyboardButton(text=agree, callback_data="consent:accept")]]
+    if PRIVACY_URL:
+        rows.append([InlineKeyboardButton(text="🔒 Privacy policy", url=PRIVACY_URL)])
+    if TERMS_URL:
+        rows.append([InlineKeyboardButton(text="📄 Terms of use", url=TERMS_URL)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def main_menu(lang="uz"):
     idx = {"uz": 0, "ru": 1, "en": 2}.get(lang, 0)
     return ReplyKeyboardMarkup(
@@ -350,9 +360,9 @@ async def main():
             await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
             return
         if u and not u["consent_at"]:
-            await message.answer("Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="✅ Roziman", callback_data="consent:accept")
-            ]]))
+            lang = get_language(message.from_user.id)
+            prompts = {"uz":"Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", "ru":"Примите условия использования и политику конфиденциальности.", "en":"Please accept the terms of use and privacy policy to continue."}
+            await message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
             return
         if u:
             run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
@@ -403,9 +413,8 @@ async def main():
             "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
             "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
         }
-        buttons = [[InlineKeyboardButton(text={"uz":"✅ Roziman", "ru":"✅ Принимаю", "en":"✅ I agree"}[lang], callback_data="consent:accept")]]
         await call.answer()
-        await call.message.answer(prompts[lang], reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+        await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
 
     @dp.message(Command("cancel"))
     async def cancel(message: Message, state: FSMContext):
@@ -824,13 +833,16 @@ async def main():
             await message.answer("Hisobingiz moderator tomonidan cheklangan.")
             await state.clear()
             return
-        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (target,)):
+        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
             await message.answer("Bu profil hozir mavjud emas.")
             await state.clear()
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (message.from_user.id, target, target, message.from_user.id)):
             await message.answer("Bu foydalanuvchi bilan aloqa cheklangan.")
             await state.clear()
+            return
+        if not allow_action(message.from_user.id, "chat", 15, 60):
+            await message.answer("Xabar yuborish tezligi cheklangan. Bir daqiqadan so‘ng urinib ko‘ring.")
             return
         try:
             await bot.send_message(target, "💌 <b>Sizga yangi xabar:</b>")
@@ -1019,6 +1031,7 @@ async def main():
                 [InlineKeyboardButton(text="🚩 Shikoyatlarni ko‘rish", callback_data="admin:reports")],
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats")],
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
+                [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
             ])
         )
 
@@ -1036,6 +1049,14 @@ async def main():
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
             await call.message.answer(f"📊 Jami: {total}\nFaol: {active}\nO‘zaro matchlar: {matches_count}")
+        elif action == "banned":
+            rows = all_rows("SELECT id,name FROM users WHERE banned=1 ORDER BY id DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Bloklangan akkauntlar yo‘q.")
+            for row in rows:
+                await call.message.answer(f"🚫 {escape(str(row['name'] or 'Noma’lum'))} · <code>{row['id']}</code>", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="♻️ Blokdan chiqarish", callback_data=f"admin:unban:{row['id']}")
+                ]]))
         elif action == "reports":
             rows = all_rows("SELECT id,reporter,reported,reason FROM reports WHERE status='open' ORDER BY id DESC LIMIT 10")
             if not rows:
@@ -1043,7 +1064,7 @@ async def main():
             for row in rows:
                 await call.message.answer(
                     f"🚩 Shikoyat #{row['id']}\nKimdan: <code>{row['reporter']}</code>\n"
-                    f"Kimga: <code>{row['reported']}</code>\nSabab: {row['reason'] or '—'}",
+                    f"Kimga: <code>{row['reported']}</code>\nSabab: {escape(str(row['reason'] or '—'))}",
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(text="⛔ Ban", callback_data=f"admin:ban:{row['reported']}"),
                         InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:close:{row['id']}")
