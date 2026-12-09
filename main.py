@@ -1729,6 +1729,7 @@ async def main():
                 [InlineKeyboardButton(text="📣 Xabar tarqatish", callback_data="admin:broadcast")],
                 [InlineKeyboardButton(text="🚫 Bloklanganlar", callback_data="admin:banned")],
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
+                [InlineKeyboardButton(text="🛡 Anketalarni tekshirish", callback_data="admin:moderation")],
                 [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
                 [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
@@ -1755,6 +1756,54 @@ async def main():
                 "♻️ Tiklash uchun LoveOrbit’dan olingan .sqlite3 zaxira faylini yuboring. "
                 "Fayl tekshiriladi va tiklashdan oldin hozirgi baza nusxasi sizga yuboriladi. Bekor qilish: /cancel"
             )
+        elif action == "moderation":
+            rows = all_rows(
+                "SELECT id,name,age,gender,city,bio,photo_id,created_at FROM users "
+                "WHERE moderation_status='pending' AND banned=0 ORDER BY registered_at LIMIT 30"
+            )
+            if not rows:
+                await call.message.answer("Moderator tekshiruvini kutayotgan anketalar yo‘q.")
+            for row in rows:
+                caption = (
+                    f"🛡 <b>Tekshiruvdagi anketa</b>\n"
+                    f"Ism: {escape(str(row['name'] or '—'))}, yosh: {row['age']}\n"
+                    f"Jins: {escape(str(row['gender'] or '—'))}\n"
+                    f"Shahar: {escape(str(row['city'] or '—'))}\n"
+                    f"Tavsif: {escape(str(row['bio'] or '—'))}\n"
+                    f"ID: <code>{row['id']}</code>"
+                )
+                review_kb = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="✅ Tasdiqlash", callback_data=f"admin:moderation_approve:{row['id']}"),
+                    InlineKeyboardButton(text="❌ Rad etish", callback_data=f"admin:moderation_reject:{row['id']}"),
+                ]])
+                if row["photo_id"]:
+                    await call.message.answer_photo(row["photo_id"], caption=caption, reply_markup=review_kb)
+                else:
+                    await call.message.answer(caption, reply_markup=review_kb)
+        elif action.startswith("moderation_approve:"):
+            target = int(action.split(":", 1)[1])
+            profile = one("SELECT language,moderation_status FROM users WHERE id=? AND banned=0", (target,))
+            if not profile or profile["moderation_status"] != "pending":
+                await call.answer("Anketa topilmadi yoki allaqachon ko‘rib chiqilgan.", show_alert=True)
+                return
+            run("UPDATE users SET moderation_status='approved' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, tr(profile["language"], "profile_approved_notice"))
+            except Exception:
+                logging.exception("Could not notify user %s about profile approval", target)
+            await call.message.answer(f"Anketa {target} tasdiqlandi.")
+        elif action.startswith("moderation_reject:"):
+            target = int(action.split(":", 1)[1])
+            profile = one("SELECT language,moderation_status FROM users WHERE id=? AND banned=0", (target,))
+            if not profile or profile["moderation_status"] != "pending":
+                await call.answer("Anketa topilmadi yoki allaqachon ko‘rib chiqilgan.", show_alert=True)
+                return
+            run("UPDATE users SET moderation_status='rejected' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, tr(profile["language"], "profile_rejected_notice"))
+            except Exception:
+                logging.exception("Could not notify user %s about profile rejection", target)
+            await call.message.answer(f"Anketa {target} rad etildi. Foydalanuvchi tahrirlab qayta yuborishi mumkin.")
         elif action == "premium":
             rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL ORDER BY premium_until DESC LIMIT 20")
             if not rows:
