@@ -1913,7 +1913,8 @@ async def main():
             await call.message.answer_document(document, caption=f"📥 Foydalanuvchilar eksporti: {len(rows)} ta yozuv")
         elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
-            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
+            active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0 AND moderation_status='approved'")["n"]
+            pending_profiles = one("SELECT COUNT(*) n FROM users WHERE moderation_status='pending' AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
             today = datetime.now(timezone.utc).date().isoformat()
             new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
@@ -1921,7 +1922,7 @@ async def main():
             await call.message.answer(
                 f"📊 <b>LoveOrbit statistikasi</b>\nJami kirganlar: {total}\nFaol profillar: {active}\n"
                 f"Bugun yangi kirganlar: {new_today}\nBugun ro‘yxatdan o‘tganlar: {registered_today}\n"
-                f"O‘zaro matchlar: {matches_count}"
+                f"Tekshiruvdagi anketalar: {pending_profiles}\nO‘zaro matchlar: {matches_count}"
             )
         elif action == "users":
             rows = all_rows("SELECT id,name,age,city,first_seen_at,registered_at,banned FROM users ORDER BY first_seen_at DESC LIMIT 20")
