@@ -557,8 +557,24 @@ async def main():
         else:
             await start_registration(call.message, state)
 
+    @dp.message(Command("media_consent"))
+    async def media_consent_menu(message: Message):
+        if not MEDIA_ARCHIVE_ACTIVE:
+            await message.answer("Google Drive media arxivi hozir sozlanmagan yoki o‘chiq.")
+            return
+        await message.answer(
+            "Media fayllarni yopiq Google Drive arxivida saqlashga rozilikni tanlang:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="✅ Roziman", callback_data="media_consent:yes")],
+                [InlineKeyboardButton(text="❌ Rozilikni bekor qilish", callback_data="media_consent:no")],
+            ])
+        )
+
     @dp.callback_query(F.data.startswith("media_consent:"))
     async def media_consent_set(call: CallbackQuery, state: FSMContext):
+        if not one("SELECT id FROM users WHERE id=? AND banned=0", (call.from_user.id,)):
+            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            return
         choice = call.data.split(":", 1)[1]
         if choice not in {"yes", "no"}:
             await call.answer("Noto‘g‘ri tanlov.", show_alert=True)
@@ -938,7 +954,7 @@ async def main():
         await message.answer(
             f"⚙️ <b>Sozlamalar</b>\nTil: {lang_label}\n\n"
             "/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n"
-            "/stopchat — suhbatni tugatish\n/cancel — amalni bekor qilish"
+            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/cancel — amalni bekor qilish"
             + support
         )
 
