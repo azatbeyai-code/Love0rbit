@@ -21,6 +21,7 @@ from aiogram.types import (
 )
 from dotenv import load_dotenv
 from drive_archive import GoogleDriveArchive, DriveArchiveError
+from i18n import tr, gender_choices, preference_choices, gender_from_label, preference_from_label
 
 load_dotenv()
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
@@ -579,7 +580,7 @@ async def send_profile(target, u, with_actions=True):
 async def start_registration(message: Message, state: FSMContext):
     await state.clear()
     await state.set_state(Register.name)
-    await message.answer("💞 <b>Love0rbit</b>ga xush kelibsiz!\n\nIsmingizni kiriting:", reply_markup=main_menu())
+    await message.answer(tr(get_language(message.from_user.id), "registration_name_prompt"), reply_markup=main_menu(get_language(message.from_user.id)))
 
 
 def find_next_candidate(user_id: int):
@@ -607,17 +608,17 @@ def find_next_candidate(user_id: int):
 async def show_next(message: Message, user_id: int):
     me = one("SELECT * FROM users WHERE id=?", (user_id,))
     if not me:
-        await message.answer("Avval /start orqali anketangizni yarating.")
+        await message.answer(tr(get_language(message.from_user.id), "not_registered"))
         return
     if me["banned"]:
-        await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+        await message.answer(tr(get_language(message.from_user.id), "banned"))
         return
     if not me["consent_at"]:
-        await message.answer("Davom etish uchun /start orqali qoidalarga rozilik bering.")
+        await message.answer(tr(get_language(message.from_user.id), "consent_required"))
         return
     candidate = find_next_candidate(user_id)
     if not candidate:
-        await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
+        await message.answer(tr(get_language(user_id), "no_profiles"))
         return
     await send_profile(message, candidate)
 
@@ -632,10 +633,10 @@ async def show_matches(message: Message, user_id: int):
       ORDER BY u.name
     """, (user_id, user_id, user_id, user_id))
     if not rows:
-        await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
+        await message.answer(tr(get_language(user_id), "no_matches"))
         return
     buttons = [[InlineKeyboardButton(text=f"❤️ {u['name']} ({u['age']})", callback_data=f"openmatch:{u['id']}")] for u in rows]
-    await message.answer("💞 <b>O‘zaro matchlaringiz:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    await message.answer(tr(get_language(user_id), "matches_title"), reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 
 
@@ -650,7 +651,7 @@ async def main():
             (message.from_user.id, now, now, now))
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if u and u["banned"]:
-            await message.answer("Hisobingiz moderator tomonidan cheklangan. Yordam uchun administratorga murojaat qiling.")
+            await message.answer(tr(get_language(message.from_user.id), "banned"))
             return
         if u and not u["language_selected"]:
             await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -776,74 +777,75 @@ async def main():
     async def reg_name(message: Message, state: FSMContext):
         name = (message.text or "").strip()
         if not 2 <= len(name) <= 30:
-            await message.answer("Ism 2–30 ta belgidan iborat bo‘lsin.")
+            await message.answer(tr(get_language(message.from_user.id), "registration_name_invalid"))
             return
         await state.update_data(name=name)
         await state.set_state(Register.age)
-        await message.answer("Yoshingizni kiriting (18–99).")
+        await message.answer(tr(get_language(message.from_user.id), "registration_age_prompt"))
 
     @dp.message(Register.age)
     async def reg_age(message: Message, state: FSMContext):
         try:
             age = int(message.text)
         except (ValueError, TypeError):
-            await message.answer("Yoshingizni raqam bilan kiriting.")
+            await message.answer(tr(get_language(message.from_user.id), "registration_age_invalid"))
             return
         if age < 18:
-            await message.answer("Kechirasiz, Love0rbit faqat 18 yoshdan kattalar uchun.")
+            await message.answer(tr(get_language(message.from_user.id), "underage"))
             run("UPDATE users SET banned=1,active=0,banned_reason='Under 18 age gate' WHERE id=?", (message.from_user.id,))
             await state.clear()
             return
         if age > 99:
-            await message.answer("Yosh 18–99 oralig‘ida bo‘lishi kerak.")
+            await message.answer(tr(get_language(message.from_user.id), "age_range"))
             return
         await state.update_data(age=age)
         await state.set_state(Register.gender)
-        await message.answer("Jinsingizni tanlang:", reply_markup=ReplyKeyboardMarkup(
-            keyboard=[[KeyboardButton(text="Erkak"), KeyboardButton(text="Ayol")]], resize_keyboard=True, one_time_keyboard=True))
+        male, female = gender_choices(get_language(message.from_user.id))
+        await message.answer(tr(get_language(message.from_user.id), "gender_prompt"), reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)]], resize_keyboard=True, one_time_keyboard=True))
 
     @dp.message(Register.gender)
     async def reg_gender(message: Message, state: FSMContext):
-        v = (message.text or "").strip()
-        if v not in ("Erkak", "Ayol"):
-            await message.answer("Erkak yoki Ayol deb tanlang.")
+        v = gender_from_label(get_language(message.from_user.id), (message.text or "").strip())
+        if not v:
+            await message.answer(tr(get_language(message.from_user.id), "gender_invalid"))
             return
         await state.update_data(gender=v)
         await state.set_state(Register.looking_for)
-        await message.answer("Kim bilan tanishmoqchisiz?", reply_markup=ReplyKeyboardMarkup(
-            keyboard=[[KeyboardButton(text="Erkak"), KeyboardButton(text="Ayol")], [KeyboardButton(text="Farqi yo‘q")]],
+        male, female, any_choice = preference_choices(get_language(message.from_user.id))
+        await message.answer(tr(get_language(message.from_user.id), "preference_prompt"), reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)], [KeyboardButton(text=any_choice)]],
             resize_keyboard=True, one_time_keyboard=True))
 
     @dp.message(Register.looking_for)
     async def reg_looking(message: Message, state: FSMContext):
-        v = (message.text or "").strip()
-        mapping = {"Erkak": "Erkak", "Ayol": "Ayol", "Farqi yo‘q": "all"}
-        if v not in mapping:
-            await message.answer("Erkak, Ayol yoki Farqi yo‘q variantidan birini tanlang.")
+        value = preference_from_label(get_language(message.from_user.id), (message.text or "").strip())
+        if value is None:
+            await message.answer(tr(get_language(message.from_user.id), "preference_invalid"))
             return
-        await state.update_data(looking_for=mapping[v])
+        await state.update_data(looking_for=value)
         await state.set_state(Register.city)
-        await message.answer("Shahar yoki hududingizni kiriting:")
+        await message.answer(tr(get_language(message.from_user.id), "city_prompt"))
 
     @dp.message(Register.city)
     async def reg_city(message: Message, state: FSMContext):
         city = (message.text or "").strip()
         if not 2 <= len(city) <= 50:
-            await message.answer("Shahar nomi 2–50 ta belgi bo‘lsin.")
+            await message.answer(tr(get_language(message.from_user.id), "city_invalid"))
             return
         await state.update_data(city=city)
         await state.set_state(Register.bio)
-        await message.answer("O‘zingiz haqingizda qisqacha yozing (10–300 belgi).")
+        await message.answer(tr(get_language(message.from_user.id), "bio_prompt"))
 
     @dp.message(Register.bio)
     async def reg_bio(message: Message, state: FSMContext):
         bio = (message.text or "").strip()
         if not 10 <= len(bio) <= 300:
-            await message.answer("Tavsif 10–300 ta belgi bo‘lsin.")
+            await message.answer(tr(get_language(message.from_user.id), "bio_invalid"))
             return
         await state.update_data(bio=bio)
         await state.set_state(Register.photo)
-        await message.answer("Anketangiz uchun bitta surat yuboring. Surat yubormaslik uchun /skip yozing.")
+        await message.answer(tr(get_language(message.from_user.id), "photo_prompt"))
 
     @dp.message(Register.photo, Command("skip"))
     async def reg_skip_photo(message: Message, state: FSMContext):
@@ -857,7 +859,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer("✅ Anketangiz yaratildi!", reply_markup=main_menu())
+        await message.answer(tr(get_language(message.from_user.id), "profile_created"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
@@ -875,11 +877,11 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer("✅ Anketangiz tayyor! Endi tanishuvni boshlashingiz mumkin.", reply_markup=main_menu())
+        await message.answer(tr(get_language(message.from_user.id), "profile_ready"), reply_markup=main_menu(get_language(message.from_user.id)))
 
     @dp.message(Register.photo)
     async def reg_photo_invalid(message: Message):
-        await message.answer("Iltimos, surat yuboring yoki /skip yozing.")
+        await message.answer(tr(get_language(message.from_user.id), "photo_invalid"))
 
     @dp.message(F.text.in_(MENU_TEXTS["browse"]))
     async def browse(message: Message):
@@ -902,13 +904,13 @@ async def main():
             ORDER BY l.created_at DESC LIMIT 30
         """, (uid, uid, uid))
         if not rows:
-            await message.answer("Hozircha sizga Like yuborganlar yo‘q. ❤️")
+            await message.answer(tr(get_language(uid), "likes_empty"))
             return
         buttons = [[InlineKeyboardButton(
             text=f"❤️ {u['name']} · {u['age']}", callback_data=f"incoming:{u['id']}"
         )] for u in rows]
         await message.answer(
-            "❤️ <b>Sizga Like yuborganlar</b>\nProfilni ochish uchun tanlang:",
+            tr(get_language(uid), "likes_title"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
         )
 
@@ -933,7 +935,7 @@ async def main():
     async def search_filters(message: Message):
         u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (message.from_user.id,))
         if not u:
-            await message.answer("Avval /start orqali anketangizni yarating.")
+            await message.answer(tr(get_language(message.from_user.id), "not_registered"))
             return
         preference = "Farqi yo‘q" if u["looking_for"] == "all" else u["looking_for"]
         city = u["search_city"] or "Barcha shaharlar"
