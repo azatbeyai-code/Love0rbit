@@ -1090,6 +1090,7 @@ async def main():
             await message.answer(tr(lang, "payment_review"))
             return
         base = datetime.now(timezone.utc)
+        duplicate_payment = False
         try:
             with db:
                 inserted = db.execute(
@@ -1099,21 +1100,24 @@ async def main():
                      payment.total_amount, payment.currency, base.isoformat()),
                 )
                 if inserted.rowcount == 0:
-                    await message.answer("Bu to‘lov avval qayta ishlangan.")
-                    return
-                existing = db.execute("SELECT premium_until FROM users WHERE id=?", (uid,)).fetchone()
-                if existing and existing["premium_until"]:
-                    try:
-                        previous = datetime.fromisoformat(existing["premium_until"])
-                        if previous > base:
-                            base = previous
-                    except ValueError:
-                        pass
-                expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
-                db.execute("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
+                    duplicate_payment = True
+                else:
+                    existing = db.execute("SELECT premium_until FROM users WHERE id=?", (uid,)).fetchone()
+                    if existing and existing["premium_until"]:
+                        try:
+                            previous = datetime.fromisoformat(existing["premium_until"])
+                            if previous > base:
+                                base = previous
+                        except ValueError:
+                            pass
+                    expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+                    db.execute("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
         except Exception:
             logging.exception("Could not persist Telegram Stars payment for user %s", uid)
             await message.answer(tr(lang, "payment_review"))
+            return
+        if duplicate_payment:
+            await message.answer("Bu to‘lov avval qayta ishlangan.")
             return
         await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang))
 
