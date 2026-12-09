@@ -1069,7 +1069,7 @@ async def main():
         elif action == "stats":
             total = one("SELECT COUNT(*) n FROM users")["n"]
             active = one("SELECT COUNT(*) n FROM users WHERE active=1 AND banned=0")["n"]
-            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<b.liked")["n"]
+            matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
             today = datetime.now(timezone.utc).date().isoformat()
             new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
             registered_today = one("SELECT COUNT(*) n FROM users WHERE substr(registered_at,1,10)=?", (today,))["n"]
