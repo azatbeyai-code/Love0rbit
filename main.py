@@ -1429,7 +1429,7 @@ async def main():
         lang = get_language(message.from_user.id)
         await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, message.from_user.id))
 
-    @dp.message(ChatFlow.chatting)
+    @dp.message(ChatFlow.chatting, ~F.text.in_([label for labels in MENU_TEXTS.values() for label in labels]))
     async def relay_chat(message: Message, state: FSMContext):
         data = await state.get_data()
         target = data.get("chat_target")
