@@ -933,85 +933,97 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["filters"]))
     async def search_filters(message: Message):
-        u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (message.from_user.id,))
+        uid = message.from_user.id
+        lang = get_language(uid)
+        u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (uid,))
         if not u:
-            await message.answer(tr(get_language(message.from_user.id), "not_registered"))
+            await message.answer(tr(lang, "not_registered"))
             return
-        preference = "Farqi yo‘q" if u["looking_for"] == "all" else u["looking_for"]
-        city = u["search_city"] or "Barcha shaharlar"
+        preference = tr(lang, "any_gender") if u["looking_for"] == "all" else tr(
+            lang, "gender_male" if u["looking_for"] == "Erkak" else "gender_female"
+        )
+        city = u["search_city"] or tr(lang, "all_cities")
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🎂 Yosh oralig‘ini o‘zgartirish", callback_data="filter:age")],
-            [InlineKeyboardButton(text="📍 Shaharni tanlash", callback_data="filter:city")],
-            [InlineKeyboardButton(text="♻️ Filtrlarni tozalash", callback_data="filter:reset")],
+            [InlineKeyboardButton(text=tr(lang, "filter_age_button"), callback_data="filter:age")],
+            [InlineKeyboardButton(text=tr(lang, "filter_city_button"), callback_data="filter:city")],
+            [InlineKeyboardButton(text=tr(lang, "filter_reset_button"), callback_data="filter:reset")],
         ])
         await message.answer(
-            "🎯 <b>Qidiruv filtrlari</b>\n\n"
-            f"Yosh: {u['min_age']}–{u['max_age']}\n"
-            f"Shahar: {city}\n"
-            f"Jins: {preference}\n\n"
-            "Filtrlar anketalarni ko‘rishda qo‘llanadi.",
+            tr(lang, "filters_title", min_age=u["min_age"], max_age=u["max_age"], city=city, preference=preference),
             reply_markup=kb
         )
 
     @dp.callback_query(F.data == "filter:age")
     async def filter_age_start(call: CallbackQuery, state: FSMContext):
+        lang = get_language(call.from_user.id)
         await state.set_state(FilterEdit.min_age)
-        await call.message.answer("Eng kichik yoshni kiriting (18–99):")
+        await call.message.answer(tr(lang, "filter_min_prompt"))
         await call.answer()
 
     @dp.message(FilterEdit.min_age)
     async def filter_min_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         try:
             value = int(message.text or "")
         except ValueError:
-            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            await message.answer(tr(lang, "filter_age_invalid"))
             return
         if not 18 <= value <= 99:
-            await message.answer("Eng kichik yosh 18–99 oralig‘ida bo‘lishi kerak.")
+            await message.answer(tr(lang, "filter_min_range"))
             return
         await state.update_data(min_age=value)
         await state.set_state(FilterEdit.max_age)
-        await message.answer("Eng katta yoshni kiriting:")
+        await message.answer(tr(lang, "filter_max_prompt"))
 
     @dp.message(FilterEdit.max_age)
     async def filter_max_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         try:
             maximum = int(message.text or "")
         except ValueError:
-            await message.answer("Yoshni raqam bilan kiriting (18–99).")
+            await message.answer(tr(lang, "filter_age_invalid"))
             return
         data = await state.get_data()
         minimum = data["min_age"]
         if not minimum <= maximum <= 99:
-            await message.answer(f"Eng katta yosh {minimum}–99 oralig‘ida bo‘lishi kerak.")
+            await message.answer(tr(lang, "filter_max_range", minimum=minimum))
             return
         run("UPDATE users SET min_age=?,max_age=? WHERE id=?", (minimum, maximum, message.from_user.id))
         await state.clear()
-        await message.answer(f"✅ Yosh filtri saqlandi: {minimum}–{maximum}.", reply_markup=main_menu())
+        await message.answer(
+            tr(lang, "filter_age_saved", minimum=minimum, maximum=maximum),
+            reply_markup=main_menu(lang)
+        )
 
     @dp.callback_query(F.data == "filter:city")
     async def filter_city_start(call: CallbackQuery, state: FSMContext):
+        lang = get_language(call.from_user.id)
         await state.set_state(FilterEdit.city)
-        await call.message.answer("Qidiriladigan shahar nomini yozing. Barcha shaharlar uchun «0» yuboring:")
+        await call.message.answer(tr(lang, "filter_city_prompt"))
         await call.answer()
 
     @dp.message(FilterEdit.city)
     async def filter_city_save(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
         city = (message.text or "").strip()
         if city == "0":
             city = ""
         elif not 2 <= len(city) <= 50:
-            await message.answer("Shahar nomi 2–50 belgi bo‘lsin yoki «0» yuboring.")
+            await message.answer(tr(lang, "filter_city_invalid"))
             return
         run("UPDATE users SET search_city=? WHERE id=?", (city, message.from_user.id))
         await state.clear()
-        await message.answer("✅ Shahar filtri saqlandi: " + (city or "barcha shaharlar"), reply_markup=main_menu())
+        await message.answer(
+            tr(lang, "filter_city_saved", city=city or tr(lang, "all_cities")),
+            reply_markup=main_menu(lang)
+        )
 
     @dp.callback_query(F.data == "filter:reset")
     async def filter_reset(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
         run("UPDATE users SET min_age=18,max_age=99,search_city='' WHERE id=?", (call.from_user.id,))
-        await call.message.answer("♻️ Qidiruv filtrlari tozalandi.")
-        await call.answer("Saqlandi")
+        await call.message.answer(tr(lang, "filter_reset"))
+        await call.answer(tr(lang, "filter_saved"))
 
     @dp.pre_checkout_query()
     async def approve_stars_payment(query):
