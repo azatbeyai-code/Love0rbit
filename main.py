@@ -347,6 +347,27 @@ def get_language(user_id: int) -> str:
     return row["language"] if row and row["language"] in {"uz", "ru", "en"} else "uz"
 
 
+def media_consent_prompt(lang="uz"):
+    return {
+        "uz": "Maxfiylik: profil rasmingiz va bot orqali yuborgan media fayllaringiz yopiq Google Drive arxivida saqlanishi mumkin. Chat media arxivlanishi uchun suhbatdagi ikkala foydalanuvchi ham rozilik berishi kerak. Rozilik ixtiyoriy; rad etsangiz ham botdan foydalanishingiz mumkin.",
+        "ru": "Конфиденциальность: фото профиля и медиа, отправленные через бота, могут храниться в закрытом архиве Google Drive. Медиа чата архивируются только если оба собеседника дали согласие. Согласие необязательно; отказ не мешает пользоваться ботом.",
+        "en": "Privacy: your profile photo and media sent through the bot may be stored in a private Google Drive archive. Chat media is archived only if both participants consent. Consent is optional; you can use the bot if you decline.",
+    }.get(lang, "Media privacy consent is optional.")
+
+
+def media_consent_keyboard(lang="uz"):
+    labels = {
+        "uz": ("✅ Media arxiviga roziman", "❌ Arxivlanmasin"),
+        "ru": ("✅ Согласен на архив", "❌ Не архивировать"),
+        "en": ("✅ Allow media archive", "❌ Do not archive"),
+    }
+    yes, no = labels.get(lang, labels["uz"])
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=yes, callback_data="media_consent:yes")],
+        [InlineKeyboardButton(text=no, callback_data="media_consent:no")],
+    ])
+
+
 def consent_keyboard(lang="uz"):
     agree = {"uz":"✅ Roziman", "ru":"✅ Принимаю", "en":"✅ I agree"}.get(lang, "✅ Roziman")
     rows = [[InlineKeyboardButton(text=agree, callback_data="consent:accept")]]
@@ -512,15 +533,8 @@ async def main():
             await message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
             return
         if u and MEDIA_ARCHIVE_ACTIVE and u["media_consent_decided_at"] is None:
-            await message.answer(
-                "Maxfiylik: profil rasmingiz va bot orqali yuborilgan media fayllar yopiq Google Drive arxivida saqlanishi mumkin. "
-                "Chat media arxivlanishi uchun suhbatdagi ikkala foydalanuvchi ham rozilik berishi kerak. "
-                "Rozilik bermasangiz ham botdan foydalanishingiz mumkin.",
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="✅ Media arxiviga roziman", callback_data="media_consent:yes")],
-                    [InlineKeyboardButton(text="❌ Arxivlanmasin", callback_data="media_consent:no")],
-                ])
-            )
+            lang = get_language(message.from_user.id)
+            await message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
             return
         if u:
             run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
@@ -544,14 +558,8 @@ async def main():
         await call.answer("Rozilik saqlandi")
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
         if MEDIA_ARCHIVE_ACTIVE:
-            await call.message.answer(
-                "Media maxfiyligi: profil rasmlari va bot orqali yuborilgan media yopiq Google Drive arxivida saqlanishi mumkin. "
-                "Chat media arxivlanishi uchun ikkala suhbatdosh ham rozilik berishi kerak. Bu ixtiyoriy.",
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="✅ Media arxiviga roziman", callback_data="media_consent:yes")],
-                    [InlineKeyboardButton(text="❌ Arxivlanmasin", callback_data="media_consent:no")],
-                ])
-            )
+            lang = get_language(uid)
+            await call.message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
         elif profile and profile["name"]:
             await call.message.answer("Roziligingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
         else:
@@ -562,13 +570,8 @@ async def main():
         if not MEDIA_ARCHIVE_ACTIVE:
             await message.answer("Google Drive media arxivi hozir sozlanmagan yoki o‘chiq.")
             return
-        await message.answer(
-            "Media fayllarni yopiq Google Drive arxivida saqlashga rozilikni tanlang:",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="✅ Roziman", callback_data="media_consent:yes")],
-                [InlineKeyboardButton(text="❌ Rozilikni bekor qilish", callback_data="media_consent:no")],
-            ])
-        )
+        lang = get_language(message.from_user.id)
+        await message.answer(media_consent_prompt(lang), reply_markup=media_consent_keyboard(lang))
 
     @dp.callback_query(F.data.startswith("media_consent:"))
     async def media_consent_set(call: CallbackQuery, state: FSMContext):
