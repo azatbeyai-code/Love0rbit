@@ -428,6 +428,79 @@ TEXTS.update({
     },
 })
 
+TEXTS.update({
+    "media_archive_off": {
+        "uz": "Google Drive media arxivi hozir sozlanmagan yoki o‘chiq.",
+        "ru": "Архив медиа Google Drive сейчас не настроен или выключен.",
+        "en": "Google Drive media archive is not configured or is disabled.",
+    },
+    "consent_saved": {
+        "uz": "Rozilik saqlandi.",
+        "ru": "Согласие сохранено.",
+        "en": "Consent saved.",
+    },
+    "consent_registered": {
+        "uz": "Roziligingiz saqlandi.",
+        "ru": "Ваше согласие сохранено.",
+        "en": "Your consent has been saved.",
+    },
+    "media_choice_saved": {
+        "uz": "Tanlovingiz saqlandi.",
+        "ru": "Ваш выбор сохранён.",
+        "en": "Your choice has been saved.",
+    },
+    "media_choice_saved_deleted": {
+        "uz": "Rozilik bekor qilindi. Oldingi arxiv fayllari o‘chirildi yoki o‘chirish navbatiga qo‘yildi.",
+        "ru": "Согласие отозвано. Ранее архивированные файлы удалены или поставлены в очередь на удаление.",
+        "en": "Consent was revoked. Previously archived files were deleted or queued for deletion.",
+    },
+    "media_consent_register": {
+        "uz": "Avval ro‘yxatdan o‘ting.",
+        "ru": "Сначала зарегистрируйтесь.",
+        "en": "Please register first.",
+    },
+    "media_choice_invalid": {
+        "uz": "Noto‘g‘ri tanlov.",
+        "ru": "Неверный выбор.",
+        "en": "Invalid choice.",
+    },
+    "incoming_like_missing": {
+        "uz": "Bu Like endi mavjud emas.",
+        "ru": "Этот Like больше недоступен.",
+        "en": "This Like is no longer available.",
+    },
+    "incoming_like_blocked": {
+        "uz": "Bu profilga kirish cheklangan.",
+        "ru": "Доступ к этому профилю ограничен.",
+        "en": "Access to this profile is restricted.",
+    },
+    "profile_missing": {
+        "uz": "Profil mavjud emas.",
+        "ru": "Анкета недоступна.",
+        "en": "Profile is unavailable.",
+    },
+    "match_missing": {
+        "uz": "Match topilmadi.",
+        "ru": "Совпадение не найдено.",
+        "en": "Match not found.",
+    },
+    "block_invalid": {
+        "uz": "Noto‘g‘ri profil.",
+        "ru": "Неверный профиль.",
+        "en": "Invalid profile.",
+    },
+    "mydata_missing": {
+        "uz": "Sizda saqlangan profil topilmadi.",
+        "ru": "Сохранённая анкета не найдена.",
+        "en": "No saved profile was found.",
+    },
+    "fallback": {
+        "uz": "Menyudan kerakli bo‘limni tanlang yoki /start buyrug‘ini yuboring.",
+        "ru": "Выберите нужный раздел в меню или отправьте команду /start.",
+        "en": "Choose an option from the menu or send /start.",
+    },
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
