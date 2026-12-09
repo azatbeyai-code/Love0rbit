@@ -582,18 +582,12 @@ async def start_registration(message: Message, state: FSMContext):
     await message.answer("💞 <b>Love0rbit</b>ga xush kelibsiz!\n\nIsmingizni kiriting:", reply_markup=main_menu())
 
 
-async def show_next(message: Message, user_id: int):
+def find_next_candidate(user_id: int):
     me = one("SELECT * FROM users WHERE id=?", (user_id,))
     if not me:
-        await message.answer("Avval /start orqali anketangizni yarating.")
-        return
-    if me["banned"]:
-        await message.answer("Hisobingiz moderator tomonidan cheklangan.")
-        return
-    if not me["consent_at"]:
-        await message.answer("Davom etish uchun /start orqali qoidalarga rozilik bering.")
-        return
-    candidate = one("""
+        return None
+    now = datetime.now(timezone.utc).isoformat()
+    return one("""
       SELECT u.* FROM users u
       WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
       AND u.age BETWEEN ? AND ?
@@ -606,13 +600,27 @@ async def show_next(message: Message, user_id: int):
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
-          datetime.now(timezone.utc).isoformat(), me["gender"], me["gender"],
-          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat()))
+          me["looking_for"], me["looking_for"], me["gender"], me["gender"], now,
+          me["gender"], me["gender"], user_id, user_id, user_id, user_id, now))
+
+
+async def show_next(message: Message, user_id: int):
+    me = one("SELECT * FROM users WHERE id=?", (user_id,))
+    if not me:
+        await message.answer("Avval /start orqali anketangizni yarating.")
+        return
+    if me["banned"]:
+        await message.answer("Hisobingiz moderator tomonidan cheklangan.")
+        return
+    if not me["consent_at"]:
+        await message.answer("Davom etish uchun /start orqali qoidalarga rozilik bering.")
+        return
+    candidate = find_next_candidate(user_id)
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
         return
     await send_profile(message, candidate)
+
 
 
 async def show_matches(message: Message, user_id: int):
