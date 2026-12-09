@@ -99,6 +99,13 @@ class ReportFlow(StatesGroup):
     reason = State()
 
 
+class ProfileEdit(StatesGroup):
+    name = State()
+    age = State()
+    city = State()
+    bio = State()
+
+
 def profile_text(u):
     return (
         f"👤 <b>{u['name']}</b>, {u['age']}\n"
@@ -495,6 +502,76 @@ async def main():
             await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False)
+        await message.answer(
+            "Profilingizni tahrirlash:",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="✏️ Ism", callback_data="profile_edit:name"),
+                 InlineKeyboardButton(text="🎂 Yosh", callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text="📍 Shahar", callback_data="profile_edit:city"),
+                 InlineKeyboardButton(text="📝 Tavsif", callback_data="profile_edit:bio")],
+            ])
+        )
+
+    @dp.callback_query(F.data.startswith("profile_edit:"))
+    async def profile_edit_start(call: CallbackQuery, state: FSMContext):
+        field = call.data.split(":", 1)[1]
+        prompts = {
+            "name": ("Ismingizni kiriting (2–30 belgi):", ProfileEdit.name),
+            "age": ("Yoshingizni kiriting (18–99):", ProfileEdit.age),
+            "city": ("Shahar nomini kiriting (2–50 belgi):", ProfileEdit.city),
+            "bio": ("O‘zingiz haqingizda yozing (10–300 belgi):", ProfileEdit.bio),
+        }
+        if field not in prompts:
+            await call.answer("Noma’lum bo‘lim.", show_alert=True)
+            return
+        prompt, next_state = prompts[field]
+        await state.set_state(next_state)
+        await call.message.answer(prompt + "\nBekor qilish: /cancel")
+        await call.answer()
+
+    @dp.message(ProfileEdit.name)
+    async def profile_edit_name(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 30:
+            await message.answer("Ism 2–30 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET name=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Ismingiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.age)
+    async def profile_edit_age(message: Message, state: FSMContext):
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer("Yoshni raqam bilan kiriting.")
+            return
+        if not 18 <= value <= 99:
+            await message.answer("LoveOrbit faqat 18+ foydalanuvchilar uchun. Yosh 18–99 bo‘lsin.")
+            return
+        run("UPDATE users SET age=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Yoshingiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.city)
+    async def profile_edit_city(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 50:
+            await message.answer("Shahar nomi 2–50 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET city=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Shahringiz yangilandi.", reply_markup=main_menu())
+
+    @dp.message(ProfileEdit.bio)
+    async def profile_edit_bio(message: Message, state: FSMContext):
+        value = (message.text or "").strip()
+        if not 10 <= len(value) <= 300:
+            await message.answer("Tavsif 10–300 belgi bo‘lishi kerak.")
+            return
+        run("UPDATE users SET bio=? WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer("✅ Tavsifingiz yangilandi.", reply_markup=main_menu())
 
     @dp.message(F.text == "🙈 Profilni yashirish")
     async def hide_profile(message: Message):
