@@ -1466,30 +1466,31 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["delete"]))
     async def delete_profile(message: Message):
+        lang = get_language(message.from_user.id)
         await message.answer(
-            "⚠️ Profilingiz, matchlaringiz, Like’laringiz va murojaatlaringiz o‘chiriladi. "
-            "Arxivlangan media ham Drive’dan o‘chiriladi; texnik xatoda admin qayta o‘chirish uchun navbatga qo‘yadi. "
-            "Davom etasizmi?",
+            tr(lang, "delete_confirm"),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🗑 Ha, profilimni o‘chirish", callback_data="delete:confirm")],
-                [InlineKeyboardButton(text="Bekor qilish", callback_data="delete:cancel")],
+                [InlineKeyboardButton(text=tr(lang, "delete_yes"), callback_data="delete:confirm")],
+                [InlineKeyboardButton(text=tr(lang, "delete_cancel"), callback_data="delete:cancel")],
             ])
         )
 
     @dp.callback_query(F.data == "delete:cancel")
     async def delete_profile_cancel(call: CallbackQuery):
-        await call.answer("O‘chirish bekor qilindi.")
-        await call.message.answer("Profilingiz saqlab qolindi.", reply_markup=main_menu(get_language(call.from_user.id)))
+        lang = get_language(call.from_user.id)
+        await call.answer(tr(lang, "delete_cancel"))
+        await call.message.answer(tr(lang, "delete_cancelled"), reply_markup=main_menu(lang))
 
     @dp.callback_query(F.data == "delete:confirm")
     async def delete_profile_confirm(call: CallbackQuery):
         uid = call.from_user.id
+        lang = get_language(uid)
         if not one("SELECT id FROM users WHERE id=?", (uid,)):
-            await call.answer("Profil topilmadi.", show_alert=True)
+            await call.answer(tr(lang, "delete_missing"), show_alert=True)
             return
         await purge_user_account(uid)
-        await call.answer("Profil o‘chirildi.")
-        await call.message.answer("Profilingiz va unga bog‘liq faol ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
+        await call.answer("Deleted")
+        await call.message.answer(tr(lang, "profile_deleted"))
 
     @dp.message(Command("mydata"))
     async def export_my_data(message: Message):
