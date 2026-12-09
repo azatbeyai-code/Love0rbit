@@ -638,7 +638,7 @@ async def send_profile(target, u, with_actions=True, lang="uz"):
 async def start_registration(message: Message, state: FSMContext):
     await state.clear()
     await state.set_state(Register.name)
-    await message.answer(tr(get_language(message.from_user.id), "registration_name_prompt"), reply_markup=main_menu(get_language(message.from_user.id)))
+    await message.answer(tr(get_language(message.from_user.id), "registration_name_prompt"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
 
 def find_next_candidate(user_id: int):
@@ -980,7 +980,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
     @dp.message(Register.photo, F.photo)
     async def reg_photo(message: Message, state: FSMContext):
@@ -999,7 +999,7 @@ async def main():
              one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
              datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
         await state.clear()
-        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id)))
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
 
     @dp.message(Register.photo)
     async def reg_photo_invalid(message: Message):
@@ -1114,7 +1114,7 @@ async def main():
         await state.clear()
         await message.answer(
             tr(lang, "filter_age_saved", minimum=minimum, maximum=maximum),
-            reply_markup=main_menu(lang)
+            reply_markup=main_menu(lang, message.from_user.id)
         )
 
     @dp.callback_query(F.data == "filter:city")
@@ -1137,7 +1137,7 @@ async def main():
         await state.clear()
         await message.answer(
             tr(lang, "filter_city_saved", city=city or tr(lang, "all_cities")),
-            reply_markup=main_menu(lang)
+            reply_markup=main_menu(lang, message.from_user.id)
         )
 
     @dp.callback_query(F.data == "filter:reset")
@@ -1570,7 +1570,7 @@ async def main():
             return
         run("UPDATE users SET name=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.age)
     async def profile_edit_age(message: Message, state: FSMContext):
@@ -1585,7 +1585,7 @@ async def main():
             return
         run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.gender)
     async def profile_edit_gender(message: Message, state: FSMContext):
@@ -1596,7 +1596,7 @@ async def main():
             return
         run("UPDATE users SET gender=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.looking_for)
     async def profile_edit_preference(message: Message, state: FSMContext):
@@ -1607,7 +1607,7 @@ async def main():
             return
         run("UPDATE users SET looking_for=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.city)
     async def profile_edit_city(message: Message, state: FSMContext):
@@ -1618,7 +1618,7 @@ async def main():
             return
         run("UPDATE users SET city=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo, F.photo)
     async def profile_edit_photo(message: Message, state: FSMContext):
@@ -1628,14 +1628,14 @@ async def main():
                                      "profile", "photo", f"profile_{photo.file_unique_id}.jpg", "image/jpeg")
         run("UPDATE users SET photo_id=?,moderation_status='pending' WHERE id=?", (photo.file_id, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo, Command("removephoto"))
     async def profile_remove_photo(message: Message, state: FSMContext):
         lang = get_language(message.from_user.id)
         run("UPDATE users SET photo_id=NULL,moderation_status='pending' WHERE id=?", (message.from_user.id,))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(ProfileEdit.photo)
     async def profile_photo_invalid(message: Message):
@@ -1651,7 +1651,7 @@ async def main():
             return
         run("UPDATE users SET bio=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
         await state.clear()
-        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang))
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
     @dp.message(F.text.in_(MENU_TEXTS["hide"]))
     async def hide_profile(message: Message):
