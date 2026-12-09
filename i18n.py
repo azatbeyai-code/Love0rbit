@@ -320,6 +320,46 @@ TEXTS.update({
     },
 })
 
+TEXTS.update({
+    "profile_edit_title": {
+        "uz": "Profilingizni tahrirlash:",
+        "ru": "Редактировать анкету:",
+        "en": "Edit your profile:",
+    },
+    "edit_name_button": {"uz": "✏️ Ism", "ru": "✏️ Имя", "en": "✏️ Name"},
+    "edit_age_button": {"uz": "🎂 Yosh", "ru": "🎂 Возраст", "en": "🎂 Age"},
+    "edit_city_button": {"uz": "📍 Shahar", "ru": "📍 Город", "en": "📍 City"},
+    "edit_bio_button": {"uz": "📝 Tavsif", "ru": "📝 О себе", "en": "📝 Bio"},
+    "edit_photo_button": {"uz": "🖼 Suratni almashtirish", "ru": "🖼 Изменить фото", "en": "🖼 Change photo"},
+    "edit_name_prompt": {"uz": "Ismingizni kiriting (2–30 belgi):", "ru": "Введите имя (2–30 символов):", "en": "Enter your name (2–30 characters):"},
+    "edit_age_prompt": {"uz": "Yoshingizni kiriting (18–99):", "ru": "Введите возраст (18–99):", "en": "Enter your age (18–99):"},
+    "edit_city_prompt": {"uz": "Shahar nomini kiriting (2–50 belgi):", "ru": "Введите город (2–50 символов):", "en": "Enter your city (2–50 characters):"},
+    "edit_bio_prompt": {"uz": "O‘zingiz haqingizda yozing (10–300 belgi):", "ru": "Расскажите о себе (10–300 символов):", "en": "Write about yourself (10–300 characters):"},
+    "edit_photo_prompt": {"uz": "Yangi profil suratingizni yuboring. Olib tashlash uchun /removephoto yozing:", "ru": "Отправьте новое фото профиля. Для удаления отправьте /removephoto:", "en": "Send a new profile photo. Send /removephoto to remove it:"},
+    "edit_name_invalid": {"uz": "Ism 2–30 belgi bo‘lishi kerak.", "ru": "Имя должно содержать 2–30 символов.", "en": "Name must contain 2–30 characters."},
+    "edit_age_invalid": {"uz": "Yoshni raqam bilan kiriting.", "ru": "Введите возраст цифрами.", "en": "Enter your age using digits."},
+    "edit_city_invalid": {"uz": "Shahar nomi 2–50 belgi bo‘lishi kerak.", "ru": "Название города должно содержать 2–50 символов.", "en": "City name must contain 2–50 characters."},
+    "edit_bio_invalid": {"uz": "Tavsif 10–300 belgi bo‘lishi kerak.", "ru": "Описание должно содержать 10–300 символов.", "en": "Bio must contain 10–300 characters."},
+    "profile_updated_name": {"uz": "✅ Ismingiz yangilandi.", "ru": "✅ Имя обновлено.", "en": "✅ Your name was updated."},
+    "profile_updated_age": {"uz": "✅ Yoshingiz yangilandi.", "ru": "✅ Возраст обновлён.", "en": "✅ Your age was updated."},
+    "profile_updated_city": {"uz": "✅ Shahringiz yangilandi.", "ru": "✅ Город обновлён.", "en": "✅ Your city was updated."},
+    "profile_updated_bio": {"uz": "✅ Tavsifingiz yangilandi.", "ru": "✅ Описание обновлено.", "en": "✅ Your bio was updated."},
+    "profile_updated_photo": {"uz": "✅ Profil surati yangilandi.", "ru": "✅ Фото профиля обновлено.", "en": "✅ Profile photo updated."},
+    "profile_removed_photo": {"uz": "Profil surati olib tashlandi.", "ru": "Фото профиля удалено.", "en": "Profile photo removed."},
+    "profile_hidden": {"uz": "Profilingiz boshqalarga ko‘rinmaydi. Qayta faollashtirish uchun /show yozing.", "ru": "Ваша анкета скрыта. Чтобы снова показать её, отправьте /show.", "en": "Your profile is hidden. Send /show to make it visible again."},
+    "profile_shown": {"uz": "Profilingiz yana faol.", "ru": "Ваша анкета снова активна.", "en": "Your profile is active again."},
+    "delete_confirm": {
+        "uz": "⚠️ Profilingiz, matchlaringiz, Like’laringiz va murojaatlaringiz o‘chiriladi. Arxivlangan media ham Drive’dan o‘chiriladi; texnik xatoda admin qayta o‘chirish uchun navbatga qo‘yadi. Davom etasizmi?",
+        "ru": "⚠️ Ваша анкета, совпадения, лайки и обращения будут удалены. Архивные медиа также будут удалены из Drive; при ошибке удаление будет поставлено в очередь. Продолжить?",
+        "en": "⚠️ Your profile, matches, Likes and support tickets will be deleted. Archived media will also be deleted from Drive; failed deletions are queued for admin retry. Continue?",
+    },
+    "delete_yes": {"uz": "🗑 Ha, profilimni o‘chirish", "ru": "🗑 Да, удалить анкету", "en": "🗑 Yes, delete my profile"},
+    "delete_cancel": {"uz": "Bekor qilish", "ru": "Отмена", "en": "Cancel"},
+    "delete_cancelled": {"uz": "O‘chirish bekor qilindi. Profilingiz saqlab qolindi.", "ru": "Удаление отменено. Анкета сохранена.", "en": "Deletion cancelled. Your profile is still saved."},
+    "delete_missing": {"uz": "Profil topilmadi.", "ru": "Анкета не найдена.", "en": "Profile not found."},
+    "profile_deleted": {"uz": "Profilingiz va unga bog‘liq faol ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.", "ru": "Анкета и связанные активные данные удалены. Чтобы начать заново, отправьте /start.", "en": "Your profile and related active data were deleted. Send /start to begin again."},
+})
+
 GENDER_CHOICES = {
     "uz": ("Erkak", "Ayol"),
     "ru": ("Мужчина", "Женщина"),
