@@ -52,7 +52,7 @@ jobs:
           assert main.find_next_candidate(1001)["id"] == 1002, "Expired Premium must not keep Incognito active"
 
           snapshot = main.create_database_snapshot()
-          assert snapshot.startswith(b"SQLite format 3\\x00"), "Database backup must be a valid SQLite image"
+          assert snapshot.startswith(b"SQLite format 3\x00"), "Database backup must be a valid SQLite image"
           assert main.allow_action(-999, "ci", 1, 60)
           assert not main.allow_action(-999, "ci", 1, 60)
           print("database migrations, support tables, Drive defaults, discovery, backup and rate limits OK")
