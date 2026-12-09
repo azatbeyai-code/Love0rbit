@@ -225,6 +225,7 @@ def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
             "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
             "active", "banned", "consent_at", "premium_until", "boost_until",
             "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
+            "moderation_status",
         }
         if not required_columns.issubset(user_columns):
             return False, "Backup user schema is older than the current bot."
