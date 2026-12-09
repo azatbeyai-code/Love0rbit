@@ -1415,7 +1415,62 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
-        await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
+        await message.answer(
+            "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. "
+            "Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n"
+            "/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n"
+            "/support — administratorga murojaat\n/cancel — amalni bekor qilish",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✉️ Administratorga yozish", callback_data="support:start")
+            ]])
+        )
+
+    @dp.message(Command("support"))
+    async def support_command(message: Message, state: FSMContext):
+        await state.set_state(SupportFlow.message)
+        await message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+
+    @dp.callback_query(F.data == "support:start")
+    async def support_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(SupportFlow.message)
+        await call.message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+        await call.answer()
+
+    @dp.message(SupportFlow.message)
+    async def support_submit(message: Message, state: FSMContext):
+        uid = message.from_user.id
+        if not allow_action(uid, "support", 3, 3600):
+            await state.clear()
+            await message.answer("Bir soat ichida ko‘pi bilan 3 ta murojaat yuborishingiz mumkin.")
+            return
+        content = (message.text or message.caption or f"[{message.content_type}]").strip()[:3000]
+        created = datetime.now(timezone.utc).isoformat()
+        cur = run(
+            "INSERT INTO support_tickets(user_id,username,display_name,message,created_at) VALUES(?,?,?,?,?)",
+            (uid, message.from_user.username, message.from_user.full_name, content, created),
+        )
+        ticket_id = cur.lastrowid
+        admin_kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩️ Javob berish", callback_data=f"admin:support_reply:{ticket_id}"),
+            InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:support_close:{ticket_id}"),
+        ]])
+        for admin_id in ADMIN_IDS:
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"✉️ <b>Yangi murojaat #{ticket_id}</b>\n"
+                    f"Ism: {escape(message.from_user.full_name)}\n"
+                    f"Username: @{escape(message.from_user.username or 'yo‘q')}\n"
+                    f"ID: <code>{uid}</code>\nVaqt: <code>{created}</code>\n"
+                    f"Xabar: {escape(content)}",
+                    reply_markup=admin_kb,
+                )
+                if message.content_type != "text":
+                    await bot.copy_message(admin_id, message.chat.id, message.message_id)
+            except Exception:
+                logging.exception("Could not notify admin about support ticket %s", ticket_id)
+        await state.clear()
+        await message.answer(f"✅ Murojaatingiz #{ticket_id} administratorga yuborildi. Javob shu bot orqali keladi.")
 
     @dp.message(Command("drive_status"))
     async def drive_status(message: Message):
@@ -1453,6 +1508,8 @@ async def main():
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
                 [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
+                [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
+                [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
             ])
         )
 
@@ -1465,6 +1522,35 @@ async def main():
         if action == "broadcast":
             await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
             await state.set_state(AdminBroadcast.message)
+        elif action == "backup":
+            await send_admin_backup(call.message, bot)
+        elif action == "support":
+            rows = all_rows("SELECT id,user_id,username,display_name,message,created_at FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Ochiq murojaatlar yo‘q.")
+            for row in rows:
+                await call.message.answer(
+                    f"✉️ <b>Murojaat #{row['id']}</b>\nIsm: {escape(str(row['display_name'] or '—'))}\n"
+                    f"Username: @{escape(str(row['username'] or 'yo‘q'))}\nID: <code>{row['user_id']}</code>\n"
+                    f"Vaqt: <code>{escape(row['created_at'])}</code>\nXabar: {escape(row['message'])}",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="↩️ Javob berish", callback_data=f"admin:support_reply:{row['id']}"),
+                        InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:support_close:{row['id']}"),
+                    ]])
+                )
+        elif action.startswith("support_reply:"):
+            ticket_id = int(action.split(":", 1)[1])
+            ticket = one("SELECT id,status FROM support_tickets WHERE id=?", (ticket_id,))
+            if not ticket or ticket["status"] != "open":
+                await call.answer("Murojaat ochiq emas yoki topilmadi.", show_alert=True)
+                return
+            await state.update_data(support_ticket_id=ticket_id)
+            await state.set_state(AdminSupportReply.message)
+            await call.message.answer(f"Murojaat #{ticket_id} uchun javobni yuboring. Bekor qilish: /cancel")
+        elif action.startswith("support_close:"):
+            ticket_id = int(action.split(":", 1)[1])
+            run("UPDATE support_tickets SET status='closed' WHERE id=?", (ticket_id,))
+            await call.message.answer(f"Murojaat #{ticket_id} yopildi.")
         elif action == "media":
             rows = all_rows("SELECT id,user_id,category,media_type,filename,file_size,created_at,status FROM media_archive ORDER BY id DESC LIMIT 30")
             if not rows:
@@ -1568,6 +1654,40 @@ async def main():
             await call.answer("Noma’lum amal", show_alert=True)
             return
         await call.answer()
+
+    @dp.message(AdminSupportReply.message)
+    async def admin_support_reply(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await state.clear()
+            return
+        data = await state.get_data()
+        ticket_id = data.get("support_ticket_id")
+        ticket = one("SELECT user_id,status FROM support_tickets WHERE id=?", (ticket_id,))
+        if not ticket or ticket["status"] != "open":
+            await state.clear()
+            await message.answer("Murojaat topilmadi yoki yopilgan.")
+            return
+        try:
+            if message.content_type == "text":
+                await bot.send_message(ticket["user_id"], f"💬 <b>Love0rbit yordam xizmati:</b>\n{escape(message.text or '')}")
+            else:
+                await bot.send_message(ticket["user_id"], "💬 <b>Love0rbit yordam xizmatidan javob:</b>")
+                await bot.copy_message(ticket["user_id"], message.chat.id, message.message_id)
+            reply_text = (message.text or message.caption or f"[{message.content_type}]")[:3000]
+            run("UPDATE support_tickets SET status='answered',admin_id=?,reply=?,replied_at=? WHERE id=?",
+                (message.from_user.id, reply_text, datetime.now(timezone.utc).isoformat(), ticket_id))
+            await message.answer(f"✅ Murojaat #{ticket_id} bo‘yicha javob yuborildi.")
+        except Exception:
+            logging.exception("Support reply delivery failed for ticket %s", ticket_id)
+            await message.answer("Javob foydalanuvchiga yetkazilmadi. Qayta urinib ko‘ring.")
+        await state.clear()
+
+    @dp.message(Command("backup"))
+    async def backup_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        await send_admin_backup(message, bot)
 
     @dp.message(AdminBroadcast.message)
     async def admin_broadcast_send(message: Message, state: FSMContext):
