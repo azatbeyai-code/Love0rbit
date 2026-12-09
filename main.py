@@ -28,6 +28,8 @@ if not TOKEN:
 db = sqlite3.connect(DB_PATH)
 db.row_factory = sqlite3.Row
 db.execute("PRAGMA foreign_keys = ON")
+db.execute("PRAGMA journal_mode = WAL")
+db.execute("PRAGMA busy_timeout = 5000")
 db.executescript("""
 CREATE TABLE IF NOT EXISTS users (
  id INTEGER PRIMARY KEY, name TEXT, age INTEGER, gender TEXT, looking_for TEXT,
@@ -235,7 +237,7 @@ async def show_next(message: Message, user_id: int):
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["gender"], me["gender"], me["looking_for"], me["looking_for"],
+          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
           user_id, user_id, user_id, user_id))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
