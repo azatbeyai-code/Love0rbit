@@ -641,7 +641,7 @@ def find_next_candidate(user_id: int):
     now = datetime.now(timezone.utc).isoformat()
     return one("""
       SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age >= 18
       AND u.age BETWEEN ? AND ?
       AND (?='' OR lower(u.city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
@@ -679,7 +679,7 @@ async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+      WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
       ORDER BY u.name
     """, (user_id, user_id, user_id, user_id))
@@ -952,7 +952,7 @@ async def main():
         rows = all_rows("""
             SELECT u.* FROM users u
             JOIN likes l ON l.liker=u.id AND l.liked=?
-            WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+            WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
             ORDER BY l.created_at DESC LIMIT 30
@@ -978,7 +978,7 @@ async def main():
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
             await call.answer(tr(get_language(call.from_user.id), "incoming_like_blocked"), show_alert=True)
             return
-        u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
         if not u:
             await call.answer(tr(get_language(call.from_user.id), "profile_missing"), show_alert=True)
             return
@@ -1226,11 +1226,15 @@ async def main():
     async def like(call: CallbackQuery):
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
-        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL AND age>=18", (target,)):
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL AND age>=18", (target,)):
             await call.answer(tr(get_language(uid), "like_invalid"), show_alert=True)
             return
-        if not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (uid,)):
+        own_profile = one("SELECT active,moderation_status FROM users WHERE id=? AND banned=0 AND consent_at IS NOT NULL", (uid,))
+        if not own_profile or not own_profile["active"]:
             await call.answer(tr(get_language(uid), "profile_inactive"), show_alert=True)
+            return
+        if own_profile["moderation_status"] != "approved":
+            await call.answer(tr(get_language(uid), "profile_pending_blocked"), show_alert=True)
             return
         if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
             await call.answer(tr(get_language(uid), "profile_blocked"), show_alert=True)
@@ -1284,7 +1288,7 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+          WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
           ORDER BY u.name""", (uid, uid, uid, uid))
         lang = get_language(uid)
@@ -1299,7 +1303,7 @@ async def main():
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
-        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,))
+        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,))
         blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
                       (uid, target, target, uid))
         lang = get_language(uid)
