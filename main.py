@@ -1970,7 +1970,17 @@ async def main():
                 "✅ LoveOrbit bazasi tiklandi. Botni qayta ishga tushiring va asosiy bo‘limlarni tekshiring."
             )
         except Exception as exc:
-            logging.exception("Database restore failed")
+            logging.exception("Database restore failed; attempting rollback to pre-restore snapshot")
+            rollback_db = sqlite3.connect(":memory:")
+            try:
+                rollback_db.deserialize(pre_restore)
+                rollback_db.backup(db)
+                db.commit()
+                logging.info("Pre-restore database snapshot was restored after failure.")
+            except Exception:
+                logging.critical("Rollback to pre-restore database snapshot failed.", exc_info=True)
+            finally:
+                rollback_db.close()
             await call.answer("Tiklashda xatolik yuz berdi.", show_alert=True)
             await call.message.answer(f"Tiklash yakunlanmadi: {escape(str(exc)[:300])}")
         finally:
