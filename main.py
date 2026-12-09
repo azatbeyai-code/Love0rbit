@@ -607,8 +607,8 @@ async def show_next(message: Message, user_id: int):
       ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
     """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
           me["looking_for"], me["looking_for"], me["gender"], me["gender"],
-          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat(),
-          datetime.now(timezone.utc).isoformat()))
+          datetime.now(timezone.utc).isoformat(), me["gender"], me["gender"],
+          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat()))
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
         return
