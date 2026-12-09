@@ -33,6 +33,9 @@ TERMS_URL = os.getenv("TERMS_URL", "")
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
 MEDIA_ARCHIVE_ENABLED = os.getenv("MEDIA_ARCHIVE_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
 MAX_ARCHIVE_MEDIA_BYTES = max(1024 * 1024, int(os.getenv("MAX_ARCHIVE_MEDIA_BYTES", str(19 * 1024 * 1024))))
+AUTO_BACKUP_ENABLED = os.getenv("AUTO_BACKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+BACKUP_INTERVAL_HOURS = max(1, int(os.getenv("BACKUP_INTERVAL_HOURS", "24")))
+BACKUP_RETENTION_COUNT = max(1, int(os.getenv("BACKUP_RETENTION_COUNT", "14")))
 drive_archive = GoogleDriveArchive(
     client_id=os.getenv("GOOGLE_DRIVE_CLIENT_ID", ""),
     client_secret=os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", ""),
@@ -65,7 +68,8 @@ CREATE TABLE IF NOT EXISTS users (
  premium_until TEXT, boost_until TEXT, last_seen TEXT,
  first_seen_at TEXT, registered_at TEXT,
  language_selected INTEGER NOT NULL DEFAULT 0,
- media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT
+ media_consent INTEGER NOT NULL DEFAULT 0, media_consent_decided_at TEXT,
+ incognito INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS likes (
  liker INTEGER NOT NULL, liked INTEGER NOT NULL, created_at TEXT NOT NULL,
@@ -116,6 +120,27 @@ CREATE TABLE IF NOT EXISTS media_archive_folders (
  drive_folder_id TEXT NOT NULL,
  created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id INTEGER NOT NULL,
+ username TEXT,
+ display_name TEXT,
+ message TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open',
+ created_at TEXT NOT NULL,
+ admin_id INTEGER,
+ reply TEXT,
+ replied_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, created_at);
+CREATE TABLE IF NOT EXISTS db_backups (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ drive_file_id TEXT NOT NULL,
+ filename TEXT NOT NULL,
+ file_size INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'stored'
+);
 """)
 db.commit()
 
@@ -136,6 +161,7 @@ for column, definition in (
     ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
     ("media_consent_decided_at", "TEXT"),
+    ("incognito", "INTEGER NOT NULL DEFAULT 0"),
 ):
     try:
         db.execute(f"ALTER TABLE users ADD COLUMN {column} {definition}")
@@ -168,6 +194,91 @@ def run(sql, args=()):
     cur = db.execute(sql, args)
     db.commit()
     return cur
+
+
+def create_database_snapshot() -> bytes:
+    """Create a consistent SQLite backup in memory; no backup file is written to disk."""
+    snapshot_db = sqlite3.connect(":memory:")
+    try:
+        db.backup(snapshot_db)
+        return snapshot_db.serialize()
+    finally:
+        snapshot_db.close()
+
+
+async def upload_database_backup(content: bytes) -> dict | None:
+    if not drive_archive.configured or not ADMIN_IDS:
+        return None
+    filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+    admin_id = min(ADMIN_IDS)
+    result = await drive_archive.upload(
+        admin_id, "backup", filename, "application/x-sqlite3", content
+    )
+    created_at = datetime.now(timezone.utc).isoformat()
+    run("INSERT INTO db_backups(drive_file_id,filename,file_size,created_at,status) VALUES(?,?,?,?, 'stored')",
+        (result["id"], filename, len(content), created_at))
+    old = all_rows(
+        "SELECT id,drive_file_id FROM db_backups WHERE status='stored' ORDER BY id DESC LIMIT -1 OFFSET ?",
+        (BACKUP_RETENTION_COUNT,),
+    )
+    for item in old:
+        try:
+            await drive_archive.delete(item["drive_file_id"])
+            run("DELETE FROM db_backups WHERE id=?", (item["id"],))
+        except Exception:
+            logging.exception("Could not delete expired Drive backup %s", item["id"])
+            run("UPDATE db_backups SET status='pending_delete' WHERE id=?", (item["id"],))
+    return result
+
+
+async def send_admin_backup(message: Message, bot: Bot) -> None:
+    content = create_database_snapshot()
+    filename = f"loveorbit_backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.sqlite3"
+    drive_result = None
+    if drive_archive.configured:
+        try:
+            drive_result = await upload_database_backup(content)
+        except Exception:
+            logging.exception("Google Drive database backup failed")
+    caption = f"🗄 LoveOrbit ma’lumotlar bazasi zaxirasi. Hajmi: {len(content)} bayt."
+    if drive_result:
+        caption += f"\nGoogle Drive fayl ID: <code>{escape(drive_result['id'])}</code>"
+    try:
+        await message.answer_document(BufferedInputFile(content, filename=filename), caption=caption)
+    except Exception:
+        logging.exception("Could not send database backup through Telegram")
+        await message.answer(
+            "Zaxira nusxasi yaratildi, ammo Telegram orqali yuborilmadi."
+            + (f" Drive fayl ID: <code>{escape(drive_result['id'])}</code>" if drive_result else
+               " Google Drive ham sozlanmagan; hosting loglarini tekshiring.")
+        )
+
+
+async def automatic_backup_loop(bot: Bot) -> None:
+    while True:
+        await asyncio.sleep(BACKUP_INTERVAL_HOURS * 3600)
+        if not drive_archive.configured:
+            logging.warning("Automatic backup skipped: Google Drive OAuth is not configured.")
+            continue
+        try:
+            content = create_database_snapshot()
+            result = await upload_database_backup(content)
+            for admin_id in ADMIN_IDS:
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"✅ Avtomatik zaxira saqlandi. Hajmi: {len(content)} bayt. "
+                        f"Drive ID: <code>{escape(result['id'])}</code>"
+                    )
+                except Exception:
+                    pass
+        except Exception:
+            logging.exception("Automatic LoveOrbit backup failed")
+            for admin_id in ADMIN_IDS:
+                try:
+                    await bot.send_message(admin_id, "⚠️ LoveOrbit avtomatik zaxira nusxasini yaratishda xatolik yuz berdi.")
+                except Exception:
+                    pass
 
 
 class SQLiteFSMStorage(BaseStorage):
@@ -424,6 +535,14 @@ class AdminBroadcast(StatesGroup):
     message = State()
 
 
+class SupportFlow(StatesGroup):
+    message = State()
+
+
+class AdminSupportReply(StatesGroup):
+    message = State()
+
+
 class FilterEdit(StatesGroup):
     min_age = State()
     max_age = State()
@@ -463,6 +582,28 @@ async def start_registration(message: Message, state: FSMContext):
     await message.answer("💞 <b>Love0rbit</b>ga xush kelibsiz!\n\nIsmingizni kiriting:", reply_markup=main_menu())
 
 
+def find_next_candidate(user_id: int):
+    me = one("SELECT * FROM users WHERE id=?", (user_id,))
+    if not me:
+        return None
+    now = datetime.now(timezone.utc).isoformat()
+    return one("""
+      SELECT u.* FROM users u
+      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
+      AND u.age BETWEEN ? AND ?
+      AND (?='' OR lower(u.city)=lower(?))
+      AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
+      AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until <= ?)
+      AND ( ?='all' OR u.looking_for IN (?, 'all') )
+      AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
+      AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
+      ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
+    """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
+          me["looking_for"], me["looking_for"], now, me["gender"], me["gender"],
+          user_id, user_id, user_id, user_id, now))
+
+
 async def show_next(message: Message, user_id: int):
     me = one("SELECT * FROM users WHERE id=?", (user_id,))
     if not me:
@@ -474,32 +615,22 @@ async def show_next(message: Message, user_id: int):
     if not me["consent_at"]:
         await message.answer("Davom etish uchun /start orqali qoidalarga rozilik bering.")
         return
-    candidate = one("""
-      SELECT u.* FROM users u
-      WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL AND u.age >= 18
-      AND u.age BETWEEN ? AND ?
-      AND (?='' OR lower(u.city)=lower(?))
-      AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
-      AND ( ?='all' OR u.looking_for IN (?, 'all') )
-      AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.liker=? AND l.liked=u.id)
-      AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
-      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
-      ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
-    """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["looking_for"], me["looking_for"], me["gender"], me["gender"],
-          user_id, user_id, user_id, user_id, datetime.now(timezone.utc).isoformat()))
+    candidate = find_next_candidate(user_id)
     if not candidate:
         await message.answer("Hozircha yangi anketa topilmadi. Keyinroq yana urinib ko‘ring.")
         return
     await send_profile(message, candidate)
 
 
+
 async def show_matches(message: Message, user_id: int):
     rows = all_rows("""
       SELECT u.* FROM users u JOIN likes a ON a.liked=u.id AND a.liker=?
       JOIN likes b ON b.liker=u.id AND b.liked=?
-      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name
-    """, (user_id, user_id))
+      WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
+      ORDER BY u.name
+    """, (user_id, user_id, user_id, user_id))
     if not rows:
         await message.answer("Hali o‘zaro Like yo‘q. Odamlarni ko‘rish bo‘limidan boshlang.")
         return
@@ -660,7 +791,7 @@ async def main():
             return
         if age < 18:
             await message.answer("Kechirasiz, Love0rbit faqat 18 yoshdan kattalar uchun.")
-            run("DELETE FROM users WHERE id=? AND name IS NULL", (message.from_user.id,))
+            run("UPDATE users SET banned=1,active=0,banned_reason='Under 18 age gate' WHERE id=?", (message.from_user.id,))
             await state.clear()
             return
         if age > 99:
@@ -919,16 +1050,19 @@ async def main():
         if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
             await message.answer("Avval /start orqali ro‘yxatdan o‘ting.")
             return
-        expiry = one("SELECT premium_until FROM users WHERE id=?", (uid,))["premium_until"]
+        premium_row = one("SELECT premium_until,incognito FROM users WHERE id=?", (uid,))
+        expiry = premium_row["premium_until"]
         status = "Faol" if is_premium(uid) else "Faol emas"
+        incognito_status = "Yoqilgan" if premium_row["incognito"] and is_premium(uid) else "O‘chiq"
         await message.answer(
-            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\n\n"
-            f"Imkoniyatlar: kunlik Like cheklovisiz va profilni 24 soatga yuqoriga ko‘tarish.\n"
+            f"👑 <b>Love0rbit Premium</b>\nHolat: {status}\nAmal qilish muddati: {expiry or '—'}\nIncognito: {incognito_status}\n\n"
+            f"Imkoniyatlar: cheksiz Like, 24 soatlik Boost va yashirin (Incognito) rejim.\n"
             f"Narx: {PREMIUM_PRICE_STARS} Telegram Stars / {PREMIUM_DAYS} kun.\n\n"
             "To‘lov Telegram Stars orqali amalga oshiriladi.",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=f"⭐ {PREMIUM_PRICE_STARS} Stars — xarid qilish", callback_data="premium:buy")
-            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")]])
+            ], [InlineKeyboardButton(text="🚀 Profilni 24 soatga ko‘tarish", callback_data="premium:boost")],
+               [InlineKeyboardButton(text="🕶 Incognito rejimini yoqish/o‘chirish", callback_data="premium:incognito")]])
         )
 
     @dp.callback_query(F.data == "premium:boost")
@@ -952,6 +1086,25 @@ async def main():
         await call.answer("Profilingiz 24 soatga yuqoriga ko‘tarildi!", show_alert=True)
         await call.message.answer(f"🚀 Profilingiz qidiruvda ustuvor ko‘rsatiladi. Amal qilish muddati: {expiry}")
 
+    @dp.callback_query(F.data == "premium:incognito")
+    async def premium_incognito(call: CallbackQuery):
+        uid = call.from_user.id
+        row = one("SELECT incognito FROM users WHERE id=? AND banned=0", (uid,))
+        if not row:
+            await call.answer("Avval ro‘yxatdan o‘ting.", show_alert=True)
+            return
+        currently_on = bool(row["incognito"])
+        if not is_premium(uid) and not currently_on:
+            await call.answer("Incognito rejimi Premium uchun.", show_alert=True)
+            return
+        new_value = 0 if currently_on else 1
+        run("UPDATE users SET incognito=? WHERE id=?", (new_value, uid))
+        await call.answer("Incognito yoqildi." if new_value else "Incognito o‘chirildi.", show_alert=True)
+        await call.message.answer(
+            "🕶 Profilingiz Premium muddati davomida boshqalarga ko‘rinmaydi." if new_value
+            else "Profilingiz qidiruvda yana ko‘rinadi."
+        )
+
     @dp.callback_query(F.data == "premium:buy")
     async def premium_buy(call: CallbackQuery):
         uid = call.from_user.id
@@ -974,7 +1127,7 @@ async def main():
         await message.answer(
             f"⚙️ <b>Sozlamalar</b>\nTil: {lang_label}\n\n"
             "/lang — tilni o‘zgartirish\n/show — profilni qayta faollashtirish\n"
-            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/cancel — amalni bekor qilish"
+            "/stopchat — suhbatni tugatish\n/media_consent — media arxivi roziligini o‘zgartirish\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish"
             + support
         )
 
@@ -1025,8 +1178,10 @@ async def main():
     @dp.callback_query(F.data.startswith("openmatch:"))
     async def open_match(call: CallbackQuery):
         target = int(call.data.split(":")[1])
-        u = one("SELECT * FROM users WHERE id=? AND active=1", (target,))
-        if not u or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0", (target,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (call.from_user.id, target, target, call.from_user.id))
+        if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
             await call.answer("Match topilmadi.", show_alert=True)
             return
         await call.message.answer(f"💬 <b>{u['name']}</b> bilan suhbatni boshlash uchun «Suhbatlar» bo‘limini tanlang.")
@@ -1038,7 +1193,9 @@ async def main():
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
           JOIN likes b ON b.liker=u.id AND b.liked=?
-          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL ORDER BY u.name""", (uid, uid))
+          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
+          ORDER BY u.name""", (uid, uid, uid, uid))
         if not rows:
             await message.answer("Suhbatlar uchun avval o‘zaro match kerak.")
             return
@@ -1050,7 +1207,10 @@ async def main():
         target = int(call.data.split(":")[1])
         uid = call.from_user.id
         mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
-        if not mutual:
+        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (uid, target, target, uid))
+        if not mutual or not target_user or blocked:
             await call.answer("Faqat o‘zaro match bilan yozishish mumkin.", show_alert=True)
             return
         await state.set_state(ChatFlow.chatting)
@@ -1104,6 +1264,9 @@ async def main():
     @dp.callback_query(F.data.startswith("block:"))
     async def block_user(call: CallbackQuery):
         target = int(call.data.split(":")[1])
+        if target == call.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await call.answer("Noto‘g‘ri profil.", show_alert=True)
+            return
         run("INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)", (call.from_user.id, target))
         run("DELETE FROM likes WHERE (liker=? AND liked=?) OR (liker=? AND liked=?)", (call.from_user.id,target,target,call.from_user.id))
         await call.answer("Foydalanuvchi bloklandi.", show_alert=True)
@@ -1251,10 +1414,8 @@ async def main():
         run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
         await message.answer("Profilingiz yana faol.", reply_markup=main_menu())
 
-    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
-    async def delete_profile(message: Message):
-        uid = message.from_user.id
-        archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=? AND status='archived'", (uid,))
+    async def purge_user_account(uid: int):
+        archived = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=?", (uid,))
         for item in archived:
             try:
                 await drive_archive.delete(item["drive_file_id"])
@@ -1267,14 +1428,132 @@ async def main():
         run("DELETE FROM skips WHERE skipper=? OR skipped=?", (uid, uid))
         run("DELETE FROM blocks WHERE blocker=? OR blocked=?", (uid, uid))
         run("DELETE FROM reports WHERE reporter=? OR reported=?", (uid, uid))
+        run("DELETE FROM support_tickets WHERE user_id=?", (uid,))
         run("DELETE FROM payments WHERE user_id=?", (uid,))
         run("DELETE FROM rate_limits WHERE user_id=?", (uid,))
+        run("DELETE FROM media_archive_folders WHERE user_id=?", (uid,))
         run("DELETE FROM fsm_data WHERE storage_key LIKE ?", (f"%:{uid}:%",))
-        await message.answer("Profilingiz va unga bog‘liq ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
+
+    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
+    async def delete_profile(message: Message):
+        await message.answer(
+            "⚠️ Profilingiz, matchlaringiz, Like’laringiz va murojaatlaringiz o‘chiriladi. "
+            "Arxivlangan media ham Drive’dan o‘chiriladi; texnik xatoda admin qayta o‘chirish uchun navbatga qo‘yadi. "
+            "Davom etasizmi?",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🗑 Ha, profilimni o‘chirish", callback_data="delete:confirm")],
+                [InlineKeyboardButton(text="Bekor qilish", callback_data="delete:cancel")],
+            ])
+        )
+
+    @dp.callback_query(F.data == "delete:cancel")
+    async def delete_profile_cancel(call: CallbackQuery):
+        await call.answer("O‘chirish bekor qilindi.")
+        await call.message.answer("Profilingiz saqlab qolindi.", reply_markup=main_menu(get_language(call.from_user.id)))
+
+    @dp.callback_query(F.data == "delete:confirm")
+    async def delete_profile_confirm(call: CallbackQuery):
+        uid = call.from_user.id
+        if not one("SELECT id FROM users WHERE id=?", (uid,)):
+            await call.answer("Profil topilmadi.", show_alert=True)
+            return
+        await purge_user_account(uid)
+        await call.answer("Profil o‘chirildi.")
+        await call.message.answer("Profilingiz va unga bog‘liq faol ma’lumotlar o‘chirildi. Qayta boshlash uchun /start.")
+
+    @dp.message(Command("mydata"))
+    async def export_my_data(message: Message):
+        uid = message.from_user.id
+        profile = one("SELECT * FROM users WHERE id=?", (uid,))
+        if not profile:
+            await message.answer("Sizda saqlangan profil topilmadi.")
+            return
+        payload = {
+            "profile": dict(profile),
+            "counts": {
+                "likes_sent": one("SELECT COUNT(*) n FROM likes WHERE liker=?", (uid,))["n"],
+                "likes_received": one("SELECT COUNT(*) n FROM likes WHERE liked=?", (uid,))["n"],
+                "matches": one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=?", (uid,))["n"],
+            },
+            "reports_submitted": [dict(row) for row in all_rows(
+                "SELECT id,reported,reason,created_at,status FROM reports WHERE reporter=? ORDER BY id", (uid,)
+            )],
+            "support_tickets": [dict(row) for row in all_rows(
+                "SELECT id,message,status,created_at,reply,replied_at FROM support_tickets WHERE user_id=? ORDER BY id", (uid,)
+            )],
+            "media_archive": [dict(row) for row in all_rows(
+                "SELECT category,media_type,filename,mime_type,file_size,created_at,status FROM media_archive WHERE user_id=? ORDER BY id", (uid,)
+            )],
+            "payments": [dict(row) for row in all_rows(
+                "SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id", (uid,)
+            )],
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+        await message.answer_document(
+            BufferedInputFile(content, filename=f"loveorbit_mydata_{uid}.json"),
+            caption="📄 LoveOrbit hisobingizda saqlangan ma’lumotlar nusxasi."
+        )
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
     async def help_message(message: Message):
-        await message.answer("Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n/cancel — amalni bekor qilish")
+        await message.answer(
+            "Love0rbit — 18+ tanishuv boti. Anketa yarating, profillarni ko‘ring, Like bosing va o‘zaro match bo‘lganda bot orqali yozishing. "
+            "Shubhali foydalanuvchini bloklang yoki shikoyat qiling.\n\n"
+            "/start — boshlash\n/show — profilni qayta ko‘rsatish\n/stopchat — suhbatdan chiqish\n"
+            "/support — administratorga murojaat\n/mydata — ma’lumotlarim nusxasi\n/cancel — amalni bekor qilish",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✉️ Administratorga yozish", callback_data="support:start")
+            ]])
+        )
+
+    @dp.message(Command("support"))
+    async def support_command(message: Message, state: FSMContext):
+        await state.set_state(SupportFlow.message)
+        await message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+
+    @dp.callback_query(F.data == "support:start")
+    async def support_start(call: CallbackQuery, state: FSMContext):
+        await state.set_state(SupportFlow.message)
+        await call.message.answer("✉️ Xabaringizni yozing yoki rasm/video yuboring. Xabar yuborilishi bilan murojaat ochiladi. Bekor qilish: /cancel")
+        await call.answer()
+
+    @dp.message(SupportFlow.message)
+    async def support_submit(message: Message, state: FSMContext):
+        if message.text and message.text.startswith("/"):
+            return
+        uid = message.from_user.id
+        if not allow_action(uid, "support", 3, 3600):
+            await state.clear()
+            await message.answer("Bir soat ichida ko‘pi bilan 3 ta murojaat yuborishingiz mumkin.")
+            return
+        content = (message.text or message.caption or f"[{message.content_type}]").strip()[:3000]
+        created = datetime.now(timezone.utc).isoformat()
+        cur = run(
+            "INSERT INTO support_tickets(user_id,username,display_name,message,created_at) VALUES(?,?,?,?,?)",
+            (uid, message.from_user.username, message.from_user.full_name, content, created),
+        )
+        ticket_id = cur.lastrowid
+        admin_kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="↩️ Javob berish", callback_data=f"admin:support_reply:{ticket_id}"),
+            InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:support_close:{ticket_id}"),
+        ]])
+        for admin_id in ADMIN_IDS:
+            try:
+                await bot.send_message(
+                    admin_id,
+                    f"✉️ <b>Yangi murojaat #{ticket_id}</b>\n"
+                    f"Ism: {escape(message.from_user.full_name)}\n"
+                    f"Username: @{escape(message.from_user.username or 'yo‘q')}\n"
+                    f"ID: <code>{uid}</code>\nVaqt: <code>{created}</code>\n"
+                    f"Xabar: {escape(content)}",
+                    reply_markup=admin_kb,
+                )
+                if message.content_type != "text":
+                    await bot.copy_message(admin_id, message.chat.id, message.message_id)
+            except Exception:
+                logging.exception("Could not notify admin about support ticket %s", ticket_id)
+        await state.clear()
+        await message.answer(f"✅ Murojaatingiz #{ticket_id} administratorga yuborildi. Javob shu bot orqali keladi.")
 
     @dp.message(Command("drive_status"))
     async def drive_status(message: Message):
@@ -1312,6 +1591,8 @@ async def main():
                 [InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
                 [InlineKeyboardButton(text="📥 CSV eksport", callback_data="admin:export")],
                 [InlineKeyboardButton(text="🗂 Media arxivi", callback_data="admin:media")],
+                [InlineKeyboardButton(text="✉️ Yordam murojaatlari", callback_data="admin:support")],
+                [InlineKeyboardButton(text="🗄 Zaxira nusxa", callback_data="admin:backup")],
             ])
         )
 
@@ -1324,6 +1605,35 @@ async def main():
         if action == "broadcast":
             await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
             await state.set_state(AdminBroadcast.message)
+        elif action == "backup":
+            await send_admin_backup(call.message, bot)
+        elif action == "support":
+            rows = all_rows("SELECT id,user_id,username,display_name,message,created_at FROM support_tickets WHERE status='open' ORDER BY id DESC LIMIT 20")
+            if not rows:
+                await call.message.answer("Ochiq murojaatlar yo‘q.")
+            for row in rows:
+                await call.message.answer(
+                    f"✉️ <b>Murojaat #{row['id']}</b>\nIsm: {escape(str(row['display_name'] or '—'))}\n"
+                    f"Username: @{escape(str(row['username'] or 'yo‘q'))}\nID: <code>{row['user_id']}</code>\n"
+                    f"Vaqt: <code>{escape(row['created_at'])}</code>\nXabar: {escape(row['message'])}",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text="↩️ Javob berish", callback_data=f"admin:support_reply:{row['id']}"),
+                        InlineKeyboardButton(text="✅ Yopish", callback_data=f"admin:support_close:{row['id']}"),
+                    ]])
+                )
+        elif action.startswith("support_reply:"):
+            ticket_id = int(action.split(":", 1)[1])
+            ticket = one("SELECT id,status FROM support_tickets WHERE id=?", (ticket_id,))
+            if not ticket or ticket["status"] != "open":
+                await call.answer("Murojaat ochiq emas yoki topilmadi.", show_alert=True)
+                return
+            await state.update_data(support_ticket_id=ticket_id)
+            await state.set_state(AdminSupportReply.message)
+            await call.message.answer(f"Murojaat #{ticket_id} uchun javobni yuboring. Bekor qilish: /cancel")
+        elif action.startswith("support_close:"):
+            ticket_id = int(action.split(":", 1)[1])
+            run("UPDATE support_tickets SET status='closed' WHERE id=?", (ticket_id,))
+            await call.message.answer(f"Murojaat #{ticket_id} yopildi.")
         elif action == "media":
             rows = all_rows("SELECT id,user_id,category,media_type,filename,file_size,created_at,status FROM media_archive ORDER BY id DESC LIMIT 30")
             if not rows:
@@ -1428,6 +1738,42 @@ async def main():
             return
         await call.answer()
 
+    @dp.message(AdminSupportReply.message)
+    async def admin_support_reply(message: Message, state: FSMContext):
+        if message.text and message.text.startswith("/"):
+            return
+        if message.from_user.id not in ADMIN_IDS:
+            await state.clear()
+            return
+        data = await state.get_data()
+        ticket_id = data.get("support_ticket_id")
+        ticket = one("SELECT user_id,status FROM support_tickets WHERE id=?", (ticket_id,))
+        if not ticket or ticket["status"] != "open":
+            await state.clear()
+            await message.answer("Murojaat topilmadi yoki yopilgan.")
+            return
+        try:
+            if message.content_type == "text":
+                await bot.send_message(ticket["user_id"], f"💬 <b>Love0rbit yordam xizmati:</b>\n{escape(message.text or '')}")
+            else:
+                await bot.send_message(ticket["user_id"], "💬 <b>Love0rbit yordam xizmatidan javob:</b>")
+                await bot.copy_message(ticket["user_id"], message.chat.id, message.message_id)
+            reply_text = (message.text or message.caption or f"[{message.content_type}]")[:3000]
+            run("UPDATE support_tickets SET status='answered',admin_id=?,reply=?,replied_at=? WHERE id=?",
+                (message.from_user.id, reply_text, datetime.now(timezone.utc).isoformat(), ticket_id))
+            await message.answer(f"✅ Murojaat #{ticket_id} bo‘yicha javob yuborildi.")
+        except Exception:
+            logging.exception("Support reply delivery failed for ticket %s", ticket_id)
+            await message.answer("Javob foydalanuvchiga yetkazilmadi. Qayta urinib ko‘ring.")
+        await state.clear()
+
+    @dp.message(Command("backup"))
+    async def backup_command(message: Message):
+        if message.from_user.id not in ADMIN_IDS:
+            await message.answer("Bu buyruq faqat administrator uchun.")
+            return
+        await send_admin_backup(message, bot)
+
     @dp.message(AdminBroadcast.message)
     async def admin_broadcast_send(message: Message, state: FSMContext):
         if message.from_user.id not in ADMIN_IDS:
@@ -1465,7 +1811,22 @@ async def main():
                 pass
         return True
 
-    await dp.start_polling(bot)
+    backup_task = None
+    if AUTO_BACKUP_ENABLED:
+        if drive_archive.configured:
+            backup_task = asyncio.create_task(automatic_backup_loop(bot))
+            logging.info("Automatic database backups enabled every %s hours.", BACKUP_INTERVAL_HOURS)
+        else:
+            logging.warning("AUTO_BACKUP_ENABLED=true but Google Drive OAuth credentials are missing.")
+    try:
+        await dp.start_polling(bot)
+    finally:
+        if backup_task:
+            backup_task.cancel()
+            try:
+                await backup_task
+            except asyncio.CancelledError:
+                pass
 
 
 if __name__ == "__main__":

@@ -16,7 +16,44 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --upgrade pip
       - run: pip install -r requirements.txt
-      - run: python -m py_compile main.py
-      - name: Import and database smoke test
+      - run: python -m py_compile main.py drive_archive.py
+      - name: Import, database, backup and discovery smoke tests
         run: |
-          BOT_TOKEN=123456:TEST_TOKEN DB_PATH=/tmp/loveorbit-ci.sqlite3 python -c "import main; cols={r['name'] for r in main.all_rows('PRAGMA table_info(users)')}; assert {'language','consent_at','premium_until','last_seen','first_seen_at','registered_at','language_selected','media_consent','media_consent_decided_at','boost_until'} <= cols; assert main.MEDIA_ARCHIVE_ACTIVE is False; assert not main.drive_archive.configured; assert main.allow_action(-999,'ci',1,60); assert not main.allow_action(-999,'ci',1,60); print('database, migrations, archive defaults and rate limits OK')"
+          BOT_TOKEN=123456:TEST_TOKEN DB_PATH=/tmp/loveorbit-ci.sqlite3 python - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import main
+
+          cols = {r["name"] for r in main.all_rows("PRAGMA table_info(users)")}
+          assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
+                  "registered_at", "language_selected", "media_consent",
+                  "media_consent_decided_at", "boost_until", "incognito"} <= cols
+          assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='support_tickets'")
+          assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='db_backups'")
+          assert main.MEDIA_ARCHIVE_ACTIVE is False
+          assert not main.drive_archive.configured
+
+          now = datetime.now(timezone.utc).isoformat()
+          future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+          past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+          main.run(
+              "INSERT INTO users(id,name,age,gender,looking_for,city,bio,active,created_at,consent_at,incognito,premium_until) "
+              "VALUES(1001,'Viewer',25,'Erkak','Ayol','Tashkent','Viewer profile',1,?,?,0,NULL)",
+              (now, now),
+          )
+          main.run(
+              "INSERT INTO users(id,name,age,gender,looking_for,city,bio,active,created_at,consent_at,incognito,premium_until) "
+              "VALUES(1002,'Candidate',24,'Ayol','Erkak','Tashkent','Candidate profile',1,?,?,1,?)",
+              (now, now, future),
+          )
+          assert main.find_next_candidate(1001) is None, "Active Premium Incognito profile must be hidden"
+          main.run("UPDATE users SET incognito=0 WHERE id=1002")
+          assert main.find_next_candidate(1001)["id"] == 1002, "Visible profile should be discoverable"
+          main.run("UPDATE users SET incognito=1,premium_until=? WHERE id=1002", (past,))
+          assert main.find_next_candidate(1001)["id"] == 1002, "Expired Premium must not keep Incognito active"
+
+          snapshot = main.create_database_snapshot()
+          assert snapshot.startswith(b"SQLite format 3\x00"), "Database backup must be a valid SQLite image"
+          assert main.allow_action(-999, "ci", 1, 60)
+          assert not main.allow_action(-999, "ci", 1, 60)
+          print("database migrations, support tables, Drive defaults, discovery, backup and rate limits OK")
+          PY
