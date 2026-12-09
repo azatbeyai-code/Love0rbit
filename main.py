@@ -583,7 +583,16 @@ async def main():
         now = datetime.now(timezone.utc).isoformat()
         run("UPDATE users SET media_consent=?,media_consent_decided_at=? WHERE id=?",
             (1 if choice == "yes" else 0, now, uid))
-        await call.answer("Rozilik saqlandi.")
+        if choice == "no":
+            old_media = all_rows("SELECT id,drive_file_id FROM media_archive WHERE user_id=? AND status='archived'", (uid,))
+            for item in old_media:
+                try:
+                    await drive_archive.delete(item["drive_file_id"])
+                    run("DELETE FROM media_archive WHERE id=?", (item["id"],))
+                except Exception:
+                    logging.exception("Drive deletion failed after media consent revocation: %s", item["id"])
+                    run("UPDATE media_archive SET status='pending_delete' WHERE id=?", (item["id"],))
+        await call.answer("Rozilik saqlandi. " + ("Oldingi arxiv fayllari o‘chirildi yoki o‘chirish navbatiga qo‘yildi." if choice == "no" else ""))
         profile = one("SELECT name FROM users WHERE id=?", (uid,))
         if profile and profile["name"]:
             await call.message.answer("Tanlovingiz saqlandi.", reply_markup=main_menu(get_language(uid)))
