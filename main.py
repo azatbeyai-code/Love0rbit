@@ -1555,6 +1555,58 @@ async def main():
         await state.clear()
         await message.answer(f"✅ Murojaatingiz #{ticket_id} administratorga yuborildi. Javob shu bot orqali keladi.")
 
+    @dp.callback_query(F.data.startswith("admin:support_reply:"))
+    async def admin_support_reply_start(call: CallbackQuery, state: FSMContext):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q.", show_alert=True)
+            return
+        ticket_id = int(call.data.rsplit(":", 1)[1])
+        ticket = one("SELECT id,status FROM support_tickets WHERE id=?", (ticket_id,))
+        if not ticket or ticket["status"] not in {"open", "replied"}:
+            await call.answer("Murojaat topilmadi yoki yopilgan.", show_alert=True)
+            return
+        await state.set_state(AdminSupportReply.message)
+        await state.update_data(ticket_id=ticket_id)
+        await call.message.answer(f"#{ticket_id} murojaatiga javob yozing. Bekor qilish: /cancel")
+        await call.answer()
+
+    @dp.message(AdminSupportReply.message)
+    async def admin_support_reply_send(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await state.clear()
+            return
+        if not message.text or not message.text.strip():
+            await message.answer("Javob matn ko‘rinishida bo‘lishi kerak.")
+            return
+        data = await state.get_data()
+        ticket_id = int(data.get("ticket_id", 0))
+        ticket = one("SELECT user_id,status FROM support_tickets WHERE id=?", (ticket_id,))
+        if not ticket or ticket["status"] == "closed":
+            await state.clear()
+            await message.answer("Murojaat yopilgan yoki topilmadi.")
+            return
+        reply = message.text.strip()[:4000]
+        now = datetime.now(timezone.utc).isoformat()
+        run("UPDATE support_tickets SET status='replied',admin_id=?,reply=?,replied_at=? WHERE id=?",
+            (message.from_user.id, reply, now, ticket_id))
+        await state.clear()
+        try:
+            await bot.send_message(ticket["user_id"], f"💬 <b>Administrator javobi</b>\n\n{escape(reply)}")
+            await message.answer(f"✅ #{ticket_id} murojaatiga javob yuborildi.")
+        except Exception:
+            await message.answer("Javob saqlandi, lekin foydalanuvchiga yuborilmadi. U botni bloklagan bo‘lishi mumkin.")
+
+    @dp.callback_query(F.data.startswith("admin:support_close:"))
+    async def admin_support_close(call: CallbackQuery):
+        if call.from_user.id not in ADMIN_IDS:
+            await call.answer("Ruxsat yo‘q.", show_alert=True)
+            return
+        ticket_id = int(call.data.rsplit(":", 1)[1])
+        run("UPDATE support_tickets SET status='closed',admin_id=? WHERE id=? AND status!='closed'",
+            (call.from_user.id, ticket_id))
+        await call.answer("Murojaat yopildi.")
+        await call.message.edit_reply_markup(reply_markup=None)
+
     @dp.message(Command("drive_status"))
     async def drive_status(message: Message):
         if message.from_user.id not in ADMIN_IDS:
