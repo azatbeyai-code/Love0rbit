@@ -1333,8 +1333,7 @@ async def main():
                 pass
         return True
 
-    try:
-        await dp.start_polling(bot)
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
