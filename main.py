@@ -89,6 +89,26 @@ CREATE TABLE IF NOT EXISTS rate_limits (
  user_id INTEGER NOT NULL, action TEXT NOT NULL, window_start TEXT NOT NULL,
  count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, action)
 );
+CREATE TABLE IF NOT EXISTS media_archive (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id INTEGER NOT NULL,
+ category TEXT NOT NULL,
+ media_type TEXT NOT NULL,
+ telegram_file_id TEXT,
+ telegram_file_unique_id TEXT,
+ drive_file_id TEXT NOT NULL,
+ filename TEXT NOT NULL,
+ mime_type TEXT NOT NULL,
+ file_size INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'archived'
+);
+CREATE INDEX IF NOT EXISTS idx_media_archive_user ON media_archive(user_id, created_at);
+CREATE TABLE IF NOT EXISTS media_archive_folders (
+ user_id INTEGER PRIMARY KEY,
+ drive_folder_id TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS support_tickets (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  user_id INTEGER NOT NULL,
@@ -102,6 +122,14 @@ CREATE TABLE IF NOT EXISTS support_tickets (
  replied_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_tickets(status, created_at);
+CREATE TABLE IF NOT EXISTS db_backups (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ drive_file_id TEXT NOT NULL,
+ filename TEXT NOT NULL,
+ file_size INTEGER NOT NULL,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'stored'
+);
 CREATE TABLE IF NOT EXISTS bot_settings (
  key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
@@ -127,6 +155,8 @@ for column, definition in (
     ("first_seen_at", "TEXT"),
     ("registered_at", "TEXT"),
     ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
+    ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
+    ("media_consent_decided_at", "TEXT"),
     ("incognito", "INTEGER NOT NULL DEFAULT 0"),
     ("moderation_status", "TEXT NOT NULL DEFAULT 'approved'"),
 ):
@@ -178,7 +208,7 @@ def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
         )}
         required = {
             "users", "likes", "skips", "blocks", "reports", "payments",
-            "fsm_data", "rate_limits", "support_tickets",
+            "fsm_data", "rate_limits", "media_archive", "support_tickets", "db_backups",
         }
         if not required.issubset(tables):
             return False, "Backup schema is incomplete or from an incompatible bot version."
@@ -186,7 +216,7 @@ def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
         required_columns = {
             "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
             "active", "banned", "consent_at", "premium_until", "boost_until",
-            "first_seen_at", "registered_at", "incognito",
+            "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
             "moderation_status",
         }
         if not required_columns.issubset(user_columns):
@@ -334,12 +364,13 @@ MENU_TEXTS = {
     "help": ["ℹ️ Yordam", "ℹ️ Помощь", "ℹ️ Help"],
     "other": ["••• Boshqa", "••• Ещё", "••• More"],
     "home": ["🏠 Asosiy menyu", "🏠 Главное меню", "🏠 Main menu"],
+    "admin": ["🛠 Admin boshqaruvi", "🛠 Панель администратора", "🛠 Admin dashboard"],
     "show": ["👁 Profilni ko‘rsatish", "👁 Показать анкету", "👁 Show profile"],
     "stopchat": ["⏹ Suhbatni tugatish", "⏹ Завершить чат", "⏹ End chat"],
 }
 
 
-def get_language(user_id: int) -> str:
+def get_languagedef get_language(user_id: int) -> str:
     row = one("SELECT language FROM users WHERE id=?", (user_id,))
     return row["language"] if row and row["language"] in {"uz", "ru", "en"} else "uz"
 
@@ -362,7 +393,7 @@ def main_menu(lang="uz", user_id=None):
         [KeyboardButton(text=MENU_TEXTS["other"][idx])],
     ]
     if user_id in ADMIN_IDS:
-        rows.append([KeyboardButton(text={"uz":"🛠 Admin boshqaruvi","ru":"🛠 Панель администратора","en":"🛠 Admin dashboard"}[lang])])
+        rows.append([KeyboardButton(text=MENU_TEXTS["admin"][idx])])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
@@ -377,7 +408,7 @@ def other_menu(lang="uz"):
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
-class Register(StatesGroup):
+class Register(StatesGroup):class Register(StatesGroup):
     name = State()
     age = State()
     gender = State()
@@ -742,6 +773,980 @@ async def main():
             },
             "reports_submitted": [dict(row) for row in all_rows("SELECT id,reported,reason,created_at,status FROM reports WHERE reporter=? ORDER BY id", (uid,))],
             "support_tickets": [dict(row) for row in all_rows("SELECT id,message,status,created_at,reply,replied_at FROM support_tickets WHERE user_id=? ORDER BY id", (uid,))],
+            "payments": [dict(row) for row in all_rows("SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id", (uid,))],
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+        await call.message.answer_document(BufferedInputFile(content, filename="loveorbit_my_data.json"), caption={"uz":"📦 Shaxsiy ma’lumotlaringiz nusxasi","ru":"📦 Копия ваших персональных данных","en":"📦 Copy of your personal data"}[lang])
+        await call.answer()
+
+    @dp.message(Command("lang"))
+    async def language_menu(message: Message):
+        await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
+            [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
+            [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
+        ]))
+
+    @dp.callback_query(F.data.startswith("language:"))
+    async def language_set(call: CallbackQuery, state: FSMContext):
+        await leave_active_chat(state)
+        lang = call.data.split(":", 1)[1]
+        if lang not in {"uz", "ru", "en"}:
+            await call.answer(tr(get_language(call.from_user.id), "language_invalid"), show_alert=True)
+            return
+        uid = call.from_user.id
+        now = datetime.now(timezone.utc).isoformat()
+        run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
+        await call.answer()
+        if await enforce_required_channel(call.message, uid):
+            return
+        existing = one("SELECT consent_at,name FROM users WHERE id=?", (uid,))
+        if existing and existing["consent_at"]:
+            notice = {"uz":"✅ Til muvaffaqiyatli o‘zgartirildi.","ru":"✅ Язык успешно изменён.","en":"✅ Language updated."}[lang]
+            await call.message.answer(notice, reply_markup=main_menu(lang, uid))
+        else:
+            prompts = {
+                "uz":"Love0rbit 18+ tanishuv platformasi. Davom etish uchun qoidalarga rozilik bering.",
+                "ru":"Love0rbit — платформа знакомств 18+. Примите правила и политику конфиденциальности.",
+                "en":"Love0rbit is an 18+ dating platform. Please accept the terms and privacy policy to continue."
+            }
+            await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+
+    @dp.callback_query(F.data == "flow:cancel")
+    async def cancel_flow_button(call: CallbackQuery, state: FSMContext):
+        await state.clear()
+        lang = get_language(call.from_user.id)
+        await call.message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang, call.from_user.id))
+        await call.answer()
+
+    @dp.message(Command("cancel"))
+    async def cancel(message: Message, state: FSMContext):
+        await state.clear()
+        lang = get_language(message.from_user.id)
+        await message.answer(tr(lang, "cancelled"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(Register.name)
+    async def reg_name(message: Message, state: FSMContext):
+        name = (message.text or "").strip()
+        if not 2 <= len(name) <= 30:
+            await message.answer(tr(get_language(message.from_user.id), "registration_name_invalid"))
+            return
+        await state.update_data(name=name)
+        await state.set_state(Register.age)
+        await message.answer(tr(get_language(message.from_user.id), "registration_age_prompt"))
+
+    @dp.message(Register.age)
+    async def reg_age(message: Message, state: FSMContext):
+        try:
+            age = int(message.text)
+        except (ValueError, TypeError):
+            await message.answer(tr(get_language(message.from_user.id), "registration_age_invalid"))
+            return
+        if age < 18:
+            await message.answer(tr(get_language(message.from_user.id), "underage"))
+            run("UPDATE users SET banned=1,active=0,banned_reason='Under 18 age gate' WHERE id=?", (message.from_user.id,))
+            await state.clear()
+            return
+        if age > 99:
+            await message.answer(tr(get_language(message.from_user.id), "age_range"))
+            return
+        await state.update_data(age=age)
+        await state.set_state(Register.gender)
+        male, female = gender_choices(get_language(message.from_user.id))
+        await message.answer(tr(get_language(message.from_user.id), "gender_prompt"), reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)]], resize_keyboard=True, one_time_keyboard=True))
+
+    @dp.message(Register.gender)
+    async def reg_gender(message: Message, state: FSMContext):
+        v = gender_from_label(get_language(message.from_user.id), (message.text or "").strip())
+        if not v:
+            await message.answer(tr(get_language(message.from_user.id), "gender_invalid"))
+            return
+        await state.update_data(gender=v)
+        await state.set_state(Register.looking_for)
+        male, female, any_choice = preference_choices(get_language(message.from_user.id))
+        await message.answer(tr(get_language(message.from_user.id), "preference_prompt"), reply_markup=ReplyKeyboardMarkup(
+            keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)], [KeyboardButton(text=any_choice)]],
+            resize_keyboard=True, one_time_keyboard=True))
+
+    @dp.message(Register.looking_for)
+    async def reg_looking(message: Message, state: FSMContext):
+        value = preference_from_label(get_language(message.from_user.id), (message.text or "").strip())
+        if value is None:
+            await message.answer(tr(get_language(message.from_user.id), "preference_invalid"))
+            return
+        await state.update_data(looking_for=value)
+        await state.set_state(Register.city)
+        await message.answer(tr(get_language(message.from_user.id), "city_prompt"))
+
+    @dp.message(Register.city)
+    async def reg_city(message: Message, state: FSMContext):
+        city = (message.text or "").strip()
+        if not 2 <= len(city) <= 50:
+            await message.answer(tr(get_language(message.from_user.id), "city_invalid"))
+            return
+        await state.update_data(city=city)
+        await state.set_state(Register.bio)
+        await message.answer(tr(get_language(message.from_user.id), "bio_prompt"))
+
+    @dp.message(Register.bio)
+    async def reg_bio(message: Message, state: FSMContext):
+        bio = (message.text or "").strip()
+        if not 10 <= len(bio) <= 300:
+            await message.answer(tr(get_language(message.from_user.id), "bio_invalid"))
+            return
+        await state.update_data(bio=bio)
+        await state.set_state(Register.photo)
+        await message.answer(tr(get_language(message.from_user.id), "photo_prompt"))
+
+    @dp.message(Register.photo, Command("skip"))
+    async def reg_skip_photo(message: Message, state: FSMContext):
+        data = await state.get_data()
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
+            (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
+             data["city"], data["bio"], None, datetime.now(timezone.utc).isoformat(),
+             one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
+        await state.clear()
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
+
+    @dp.message(Register.photo, F.photo)
+    async def reg_photo(message: Message, state: FSMContext):
+        data = await state.get_data()
+        photo = message.photo[-1]
+        photo_id = photo.file_id
+        run("INSERT INTO users(id,name,age,gender,looking_for,city,bio,photo_id,active,created_at,consent_at,last_seen,registered_at,moderation_status) "
+            "VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,'pending') ON CONFLICT(id) DO UPDATE SET "
+            "name=excluded.name,age=excluded.age,gender=excluded.gender,looking_for=excluded.looking_for,"
+            "city=excluded.city,bio=excluded.bio,photo_id=excluded.photo_id,active=1,last_seen=excluded.last_seen,"
+            "registered_at=excluded.registered_at,moderation_status='pending'",
+            (message.from_user.id, data["name"], data["age"], data["gender"], data["looking_for"],
+             data["city"], data["bio"], photo_id, datetime.now(timezone.utc).isoformat(),
+             one("SELECT consent_at FROM users WHERE id=?", (message.from_user.id,))["consent_at"],
+             datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat()))
+        await state.clear()
+        await message.answer(tr(get_language(message.from_user.id), "profile_pending_review"), reply_markup=main_menu(get_language(message.from_user.id), message.from_user.id))
+
+    @dp.message(Register.photo)
+    async def reg_photo_invalid(message: Message):
+        await message.answer(tr(get_language(message.from_user.id), "photo_invalid"))
+
+    @dp.message(F.text.in_(MENU_TEXTS["other"]))
+    async def other_menu_handler(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        lang = get_language(message.from_user.id)
+        await message.answer(
+            {"uz":"✨ <b>Qo‘shimcha imkoniyatlar</b>\nKerakli bo‘limni tanlang:","ru":"✨ <b>Дополнительные возможности</b>\nВыберите нужный раздел:","en":"✨ <b>More features</b>\nChoose a section:"}[lang],
+            reply_markup=other_menu(lang),
+        )
+
+    @dp.message(F.text.in_(MENU_TEXTS["home"]))
+    async def home_menu_handler(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        lang = get_language(message.from_user.id)
+        await message.answer(
+            {"uz":"💞 <b>LoveOrbit</b>\nYangi tanishuvlar uchun o‘z odamingizni toping.","ru":"💞 <b>LoveOrbit</b>\nНайдите человека для нового знакомства.","en":"💞 <b>LoveOrbit</b>\nFind someone worth meeting."}[lang],
+            reply_markup=main_menu(lang, message.from_user.id),
+        )
+
+    @dp.message(F.text.in_(MENU_TEXTS["browse"]))
+    async def browse(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        await show_next(message, message.from_user.id)
+
+    @dp.message(F.text.in_(MENU_TEXTS["matches"]))
+    async def matches(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        await show_matches(message, message.from_user.id)
+
+
+    @dp.message(F.text.in_(MENU_TEXTS["likes"]))
+    async def incoming_likes(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        rows = all_rows("""
+            SELECT u.* FROM users u
+            JOIN likes l ON l.liker=u.id AND l.liked=?
+            WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
+                  (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
+            ORDER BY l.created_at DESC LIMIT 30
+        """, (uid, uid, uid))
+        if not rows:
+            await message.answer(tr(get_language(uid), "likes_empty"))
+            return
+        buttons = [[InlineKeyboardButton(
+            text=f"❤️ {u['name']} · {u['age']}", callback_data=f"incoming:{u['id']}"
+        )] for u in rows]
+        await message.answer(
+            tr(get_language(uid), "likes_title"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+        )
+
+    @dp.callback_query(F.data.startswith("incoming:"))
+    async def open_incoming_like(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        uid = call.from_user.id
+        if not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid)):
+            await call.answer(tr(get_language(call.from_user.id), "incoming_like_missing"), show_alert=True)
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
+            await call.answer(tr(get_language(call.from_user.id), "incoming_like_blocked"), show_alert=True)
+            return
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
+        if not u:
+            await call.answer(tr(get_language(call.from_user.id), "profile_missing"), show_alert=True)
+            return
+        await send_profile(call.message, u, lang=get_language(call.from_user.id))
+        await call.answer()
+
+    @dp.message(F.text.in_(MENU_TEXTS["filters"]))
+    async def search_filters(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        lang = get_language(uid)
+        u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (uid,))
+        if not u:
+            await message.answer(tr(lang, "not_registered"))
+            return
+        preference = tr(lang, "any_gender") if u["looking_for"] == "all" else tr(
+            lang, "gender_male" if u["looking_for"] == "Erkak" else "gender_female"
+        )
+        city = u["search_city"] or tr(lang, "all_cities")
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=tr(lang, "filter_age_button"), callback_data="filter:age")],
+            [InlineKeyboardButton(text=tr(lang, "filter_city_button"), callback_data="filter:city")],
+            [InlineKeyboardButton(text=tr(lang, "filter_reset_button"), callback_data="filter:reset")],
+        ])
+        await message.answer(
+            tr(lang, "filters_title", min_age=u["min_age"], max_age=u["max_age"], city=city, preference=preference),
+            reply_markup=kb
+        )
+
+    @dp.callback_query(F.data == "filter:age")
+    async def filter_age_start(call: CallbackQuery, state: FSMContext):
+        lang = get_language(call.from_user.id)
+        await state.set_state(FilterEdit.min_age)
+        await call.message.answer(tr(lang, "filter_min_prompt"))
+        await call.answer()
+
+    @dp.message(FilterEdit.min_age)
+    async def filter_min_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer(tr(lang, "filter_age_invalid"))
+            return
+        if not 18 <= value <= 99:
+            await message.answer(tr(lang, "filter_min_range"))
+            return
+        await state.update_data(min_age=value)
+        await state.set_state(FilterEdit.max_age)
+        await message.answer(tr(lang, "filter_max_prompt"))
+
+    @dp.message(FilterEdit.max_age)
+    async def filter_max_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        try:
+            maximum = int(message.text or "")
+        except ValueError:
+            await message.answer(tr(lang, "filter_age_invalid"))
+            return
+        data = await state.get_data()
+        minimum = data["min_age"]
+        if not minimum <= maximum <= 99:
+            await message.answer(tr(lang, "filter_max_range", minimum=minimum))
+            return
+        run("UPDATE users SET min_age=?,max_age=? WHERE id=?", (minimum, maximum, message.from_user.id))
+        await state.clear()
+        await message.answer(
+            tr(lang, "filter_age_saved", minimum=minimum, maximum=maximum),
+            reply_markup=main_menu(lang, message.from_user.id)
+        )
+
+    @dp.callback_query(F.data == "filter:city")
+    async def filter_city_start(call: CallbackQuery, state: FSMContext):
+        lang = get_language(call.from_user.id)
+        await state.set_state(FilterEdit.city)
+        await call.message.answer(tr(lang, "filter_city_prompt"))
+        await call.answer()
+
+    @dp.message(FilterEdit.city)
+    async def filter_city_save(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        city = (message.text or "").strip()
+        if city == "0":
+            city = ""
+        elif not 2 <= len(city) <= 50:
+            await message.answer(tr(lang, "filter_city_invalid"))
+            return
+        run("UPDATE users SET search_city=? WHERE id=?", (city, message.from_user.id))
+        await state.clear()
+        await message.answer(
+            tr(lang, "filter_city_saved", city=city or tr(lang, "all_cities")),
+            reply_markup=main_menu(lang, message.from_user.id)
+        )
+
+    @dp.callback_query(F.data == "filter:reset")
+    async def filter_reset(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        run("UPDATE users SET min_age=18,max_age=99,search_city='' WHERE id=?", (call.from_user.id,))
+        await call.message.answer(tr(lang, "filter_reset"))
+        await call.answer(tr(lang, "filter_saved"))
+
+    @dp.pre_checkout_query()
+    async def approve_stars_payment(query):
+        payload = query.invoice_payload or ""
+        expected_prefix = f"loveorbit-premium:{query.from_user.id}:"
+        if not payload.startswith(expected_prefix) or query.currency != "XTR" or query.total_amount != PREMIUM_PRICE_STARS:
+            await query.answer(ok=False, error_message=tr(get_language(query.from_user.id), "payment_invalid"))
+            return
+        await query.answer(ok=True)
+
+    @dp.message(F.successful_payment)
+    async def premium_payment_success(message: Message):
+        payment = message.successful_payment
+        uid = message.from_user.id
+        lang = get_language(uid)
+        if not (payment.invoice_payload or "").startswith(f"loveorbit-premium:{uid}:") or payment.currency != "XTR" or payment.total_amount != PREMIUM_PRICE_STARS:
+            logging.warning("Unexpected payment payload for user %s", uid)
+            await message.answer(tr(lang, "payment_review"))
+            return
+        base = datetime.now(timezone.utc)
+        duplicate_payment = False
+        try:
+            with db:
+                inserted = db.execute(
+                    "INSERT OR IGNORE INTO payments(user_id,telegram_charge_id,provider_charge_id,amount,currency,created_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (uid, payment.telegram_payment_charge_id, payment.provider_payment_charge_id,
+                     payment.total_amount, payment.currency, base.isoformat()),
+                )
+                if inserted.rowcount == 0:
+                    duplicate_payment = True
+                else:
+                    existing = db.execute("SELECT premium_until FROM users WHERE id=?", (uid,)).fetchone()
+                    if existing and existing["premium_until"]:
+                        try:
+                            previous = datetime.fromisoformat(existing["premium_until"])
+                            if previous > base:
+                                base = previous
+                        except ValueError:
+                            pass
+                    expiry = (base + timedelta(days=PREMIUM_DAYS)).isoformat()
+                    db.execute("UPDATE users SET premium_until=? WHERE id=?", (expiry, uid))
+        except Exception:
+            logging.exception("Could not persist Telegram Stars payment for user %s", uid)
+            await message.answer(tr(lang, "payment_review"))
+            return
+        if duplicate_payment:
+            await message.answer("Bu to‘lov avval qayta ishlangan.")
+            return
+        await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang, uid))
+
+    @dp.message(F.text.in_(MENU_TEXTS["premium"]))
+    async def premium_info(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        lang = get_language(uid)
+        if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
+            await message.answer(tr(lang, "not_registered"))
+            return
+        premium_row = one("SELECT premium_until,incognito FROM users WHERE id=?", (uid,))
+        expiry = premium_row["premium_until"] or "—"
+        status = tr(lang, "premium_active" if is_premium(uid) else "premium_inactive")
+        incognito_status = tr(lang, "premium_incognito_on" if premium_row["incognito"] and is_premium(uid) else "premium_incognito_off")
+        payment_rows = all_rows("SELECT amount,currency,created_at FROM payments WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,))
+        payment_history = ""
+        if payment_rows:
+            payment_history = "\n\n" + ({"uz":"🧾 Oxirgi to‘lovlar:","ru":"🧾 Последние платежи:","en":"🧾 Recent payments:"}[lang]) + "\n" + "\n".join(
+                f"• {row['amount']} {row['currency']} · {row['created_at'][:10]}" for row in payment_rows
+            )
+        text = (
+            tr(lang, "premium_title") + "\n"
+            + tr(lang, "premium_status_text", status=status, expiry=expiry, incognito=incognito_status)
+            + tr(lang, "premium_features") + "\n"
+            + tr(lang, "premium_price", price=PREMIUM_PRICE_STARS, days=PREMIUM_DAYS)
+            + payment_history
+        )
+        await message.answer(
+            text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=tr(lang, "premium_buy_button", price=PREMIUM_PRICE_STARS), callback_data="premium:buy")
+            ], [InlineKeyboardButton(text=tr(lang, "premium_boost_button"), callback_data="premium:boost")],
+               [InlineKeyboardButton(text=tr(lang, "premium_incognito_button"), callback_data="premium:incognito")]])
+        )
+
+    @dp.callback_query(F.data == "premium:boost")
+    async def premium_boost(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        if not is_premium(uid):
+            await call.answer(tr(lang, "premium_required"), show_alert=True)
+            return
+        now = datetime.now(timezone.utc)
+        current = one("SELECT boost_until FROM users WHERE id=?", (uid,))
+        base = now
+        if current and current["boost_until"]:
+            try:
+                previous = datetime.fromisoformat(current["boost_until"])
+                if previous > base:
+                    base = previous
+            except ValueError:
+                pass
+        expiry = (base + timedelta(hours=24)).isoformat()
+        run("UPDATE users SET boost_until=? WHERE id=?", (expiry, uid))
+        await call.answer(tr(lang, "premium_boost_success"), show_alert=True)
+        await call.message.answer(f"🚀 {tr(lang, 'premium_boost_success')}\n{expiry}")
+
+    @dp.callback_query(F.data == "premium:incognito")
+    async def premium_incognito(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        row = one("SELECT incognito FROM users WHERE id=? AND banned=0", (uid,))
+        if not row:
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
+            return
+        currently_on = bool(row["incognito"])
+        if not is_premium(uid) and not currently_on:
+            await call.answer(tr(lang, "premium_incognito_required"), show_alert=True)
+            return
+        new_value = 0 if currently_on else 1
+        run("UPDATE users SET incognito=? WHERE id=?", (new_value, uid))
+        await call.answer(
+            tr(lang, "premium_incognito_enabled" if new_value else "premium_incognito_disabled"),
+            show_alert=True
+        )
+        await call.message.answer(
+            tr(lang, "premium_incognito_enabled" if new_value else "premium_incognito_disabled")
+        )
+
+    @dp.callback_query(F.data == "premium:buy")
+    async def premium_buy(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
+            return
+        payload = f"loveorbit-premium:{uid}:{int(datetime.now(timezone.utc).timestamp())}"
+        await bot.send_invoice(
+            chat_id=uid,
+            title=tr(lang, "invoice_title"),
+            description=tr(lang, "invoice_description", days=PREMIUM_DAYS),
+            payload=payload, provider_token="", currency="XTR",
+            prices=[LabeledPrice(label=tr(lang, "invoice_label", days=PREMIUM_DAYS), amount=PREMIUM_PRICE_STARS)]
+        )
+        await call.answer()
+
+    @dp.message(F.text.in_(MENU_TEXTS["settings"]))
+    async def settings_info(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        lang = get_language(uid)
+        lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
+        body = tr(lang, "settings_body", language=lang_label)
+        support = f"\nSupport: @{SUPPORT_USERNAME}" if SUPPORT_USERNAME else ""
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text={"uz":"🌐 Tilni o‘zgartirish","ru":"🌐 Изменить язык","en":"🌐 Change language"}[lang], callback_data="settings:language")],
+            [InlineKeyboardButton(text={"uz":"👁 Profilni qayta ko‘rsatish","ru":"👁 Снова показывать анкету","en":"👁 Make profile visible"}[lang], callback_data="settings:show")],
+            [InlineKeyboardButton(text={"uz":"📦 Ma’lumotlarim nusxasi","ru":"📦 Копия моих данных","en":"📦 Export my data"}[lang], callback_data="settings:data")],
+        ])
+        await message.answer(tr(lang, "settings_title") + "\n" + body + support, reply_markup=kb)
+
+
+    @dp.callback_query(F.data.startswith("like:"))
+    async def like(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        uid = call.from_user.id
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL AND age>=18", (target,)):
+            await call.answer(tr(get_language(uid), "like_invalid"), show_alert=True)
+            return
+        own_profile = one("SELECT active,moderation_status FROM users WHERE id=? AND banned=0 AND consent_at IS NOT NULL", (uid,))
+        if not own_profile or not own_profile["active"]:
+            await call.answer(tr(get_language(uid), "profile_inactive"), show_alert=True)
+            return
+        if own_profile["moderation_status"] != "approved":
+            await call.answer(tr(get_language(uid), "profile_pending_blocked"), show_alert=True)
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
+            await call.answer(tr(get_language(uid), "profile_blocked"), show_alert=True)
+            return
+        if not allow_action(uid, "like", 30, 60):
+            await call.answer(tr(get_language(uid), "like_rate_limit"), show_alert=True)
+            return
+        if not is_premium(uid):
+            today = datetime.now(timezone.utc).date().isoformat()
+            used = one("SELECT COUNT(*) n FROM likes WHERE liker=? AND substr(created_at,1,10)=?", (uid, today))["n"]
+            if used >= 20:
+                await call.answer(tr(get_language(uid), "like_daily_limit"), show_alert=True)
+                return
+        run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
+            (uid, target, datetime.now(timezone.utc).isoformat()))
+        await call.answer(tr(get_language(uid), "like_sent"))
+        mutual = one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid))
+        if mutual:
+            await call.message.answer(tr(get_language(uid), "like_match"))
+            try:
+                await bot.send_message(target, tr(get_language(target), "like_match"))
+            except Exception:
+                pass
+        await show_next(call.message, uid)
+
+    @dp.callback_query(F.data.startswith("skip:"))
+    async def skip(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        if target == call.from_user.id or not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL", (target,)):
+            await call.answer(tr(get_language(call.from_user.id), "like_invalid"), show_alert=True)
+            return
+        run("INSERT OR IGNORE INTO skips(skipper,skipped) VALUES(?,?)", (call.from_user.id, target))
+        await call.answer(tr(get_language(call.from_user.id), "skip_done"))
+        await show_next(call.message, call.from_user.id)
+
+    @dp.callback_query(F.data.startswith("openmatch:"))
+    async def open_match(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        u = one("SELECT * FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (call.from_user.id, target, target, call.from_user.id))
+        if not u or blocked or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, call.from_user.id)) or not one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (call.from_user.id, target)):
+            await call.answer(tr(get_language(call.from_user.id), "match_missing"), show_alert=True)
+            return
+        await call.message.answer(tr(get_language(call.from_user.id), "open_match_hint", name=escape(str(u["name"]))))
+        await call.answer()
+
+    @dp.message(F.text.in_(MENU_TEXTS["chats"]))
+    async def chats(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
+          JOIN likes a ON a.liked=u.id AND a.liker=?
+          JOIN likes b ON b.liker=u.id AND b.liked=?
+          WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?))
+          ORDER BY u.name""", (uid, uid, uid, uid))
+        lang = get_language(uid)
+        if not rows:
+            await message.answer(tr(lang, "chat_no_match"))
+            return
+        buttons = [[InlineKeyboardButton(text=f"{u['name']} ({u['age']})", callback_data=f"chat:{u['id']}")] for u in rows]
+        await message.answer(tr(lang, "chat_choose"), reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+
+    @dp.callback_query(F.data.startswith("chat:"))
+    async def choose_chat(call: CallbackQuery, state: FSMContext):
+        target = int(call.data.split(":")[1])
+        uid = call.from_user.id
+        mutual = one("SELECT 1 FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=? AND a.liked=?", (uid, target))
+        target_user = one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,))
+        own_user = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (uid,))
+        blocked = one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",
+                      (uid, target, target, uid))
+        lang = get_language(uid)
+        if not mutual or not target_user or blocked or not own_user or own_user["moderation_status"] != "approved":
+            await call.answer(tr(lang, "chat_mutual_required"), show_alert=True)
+            return
+        await state.set_state(ChatFlow.chatting)
+        await state.update_data(chat_target=target)
+        u = one("SELECT name FROM users WHERE id=?", (target,))
+        await call.message.answer(
+            tr(lang, "chat_intro", name=escape(str(u["name"]))),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"⏹ Suhbatni tugatish","ru":"⏹ Завершить чат","en":"⏹ End chat"}[lang], callback_data="chat:end")
+            ]])
+        )
+        await call.answer()
+
+    @dp.callback_query(F.data == "chat:end")
+    async def stop_chat_callback(call: CallbackQuery, state: FSMContext):
+        await state.clear()
+        lang = get_language(call.from_user.id)
+        await call.message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, call.from_user.id))
+        await call.answer()
+
+    @dp.message(Command("stopchat"))
+    @dp.message(F.text.in_(MENU_TEXTS["stopchat"]))
+    async def stop_chat(message: Message, state: FSMContext):
+        await state.clear()
+        lang = get_language(message.from_user.id)
+        await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ChatFlow.chatting, ~F.text.in_([label for labels in MENU_TEXTS.values() for label in labels] + ["🛠 Admin panel", "🛠 Админ-панель"]))
+    async def relay_chat(message: Message, state: FSMContext):
+        data = await state.get_data()
+        target = data.get("chat_target")
+        if not target:
+            await state.clear()
+            return
+        if message.text and message.text.startswith("/"):
+            return
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer(tr(get_language(message.from_user.id), "banned"))
+            await state.clear()
+            return
+        own_profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not own_profile or own_profile["moderation_status"] != "approved":
+            await message.answer(tr(get_language(message.from_user.id), "profile_pending_blocked"))
+            await state.clear()
+            return
+        if not one("SELECT 1 FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL", (target,)):
+            await message.answer(tr(get_language(message.from_user.id), "chat_target_missing"))
+            await state.clear()
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (message.from_user.id, target, target, message.from_user.id)):
+            await message.answer(tr(get_language(message.from_user.id), "chat_blocked"))
+            await state.clear()
+            return
+        if not allow_action(message.from_user.id, "chat", 15, 60):
+            await message.answer(tr(get_language(message.from_user.id), "chat_rate_limit"))
+            return
+        try:
+            await bot.send_message(target, tr(get_language(target), "new_chat_message"))
+            await bot.copy_message(target, message.chat.id, message.message_id)
+            await message.answer(tr(get_language(message.from_user.id), "chat_sent"))
+        except Exception:
+            await message.answer(tr(get_language(message.from_user.id), "chat_failed"))
+
+    @dp.callback_query(F.data.startswith("block:"))
+    async def block_user(call: CallbackQuery):
+        target = int(call.data.split(":")[1])
+        if target == call.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await call.answer(tr(get_language(call.from_user.id), "block_invalid"), show_alert=True)
+            return
+        run("INSERT OR IGNORE INTO blocks(blocker,blocked) VALUES(?,?)", (call.from_user.id, target))
+        run("DELETE FROM likes WHERE (liker=? AND liked=?) OR (liker=? AND liked=?)", (call.from_user.id,target,target,call.from_user.id))
+        await call.answer(tr(get_language(call.from_user.id), "block_done"), show_alert=True)
+        await call.message.edit_reply_markup(reply_markup=None)
+
+    @dp.callback_query(F.data.startswith("report:"))
+    async def report_user(call: CallbackQuery, state: FSMContext):
+        target = int(call.data.split(":")[1])
+        await state.set_state(ReportFlow.reason)
+        await state.update_data(report_target=target)
+        await call.message.answer(tr(get_language(call.from_user.id), "report_prompt"))
+        await call.answer()
+
+    @dp.message(ReportFlow.reason)
+    async def report_reason(message: Message, state: FSMContext):
+        data = await state.get_data()
+        target = data["report_target"]
+        if not allow_action(message.from_user.id, "report", 5, 86400):
+            await state.clear()
+            await message.answer(tr(get_language(message.from_user.id), "report_limit"))
+            return
+        if target == message.from_user.id or not one("SELECT id FROM users WHERE id=?", (target,)):
+            await state.clear()
+            await message.answer(tr(get_language(message.from_user.id), "report_not_found"))
+            return
+        run("INSERT INTO reports(reporter,reported,reason,created_at) VALUES(?,?,?,?)",
+            (message.from_user.id, target, (message.text or "Matnli izoh yo‘q")[:500], datetime.now(timezone.utc).isoformat()))
+        for admin in ADMIN_IDS:
+            try:
+                await bot.send_message(admin, f"🚩 <b>Yangi shikoyat</b>\nKimdan: <code>{message.from_user.id}</code>\nKimga: <code>{target}</code>\nSabab: {message.text or '—'}")
+            except Exception:
+                pass
+        await state.clear()
+        await message.answer(tr(get_language(message.from_user.id), "report_sent"))
+
+    @dp.message(F.text.in_(MENU_TEXTS["profile"]))
+    async def my_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        uid = message.from_user.id
+        lang = get_language(uid)
+        u = one("SELECT * FROM users WHERE id=?", (uid,))
+        if not u:
+            await start_registration(message, state)
+            return
+        await send_profile(message, u, with_actions=False, lang=lang)
+        visibility = bool(u["active"])
+        profile_actions = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=({"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"} if visibility else {"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"})[lang], callback_data=("profile:hide" if visibility else "profile:show"))],
+            [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")],
+        ])
+        await message.answer({"uz":"Profil boshqaruvi:","ru":"Управление анкетой:","en":"Profile controls:"}[lang], reply_markup=profile_actions)
+        referrals_count = one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", (uid,))["n"]
+        try:
+            me = await bot.get_me()
+            invite_url = f"https://t.me/{me.username}?start=ref_{uid}"
+        except Exception:
+            invite_url = ""
+        invite_text = {"uz":f"👥 Do‘stlaringiz: {referrals_count} ta","ru":f"👥 Приглашено друзей: {referrals_count}","en":f"👥 Friends invited: {referrals_count}"}[lang]
+        invite_rows = [[InlineKeyboardButton(text={"uz":"👥 Do‘stlarim","ru":"👥 Мои друзья","en":"👥 My friends"}[lang], callback_data="referrals:list")]]
+        if invite_url:
+            share_text = {"uz":"LoveOrbit tanishuv botiga qo‘shiling!","ru":"Присоединяйтесь к LoveOrbit!","en":"Join LoveOrbit!"}[lang]
+            invite_rows.append([InlineKeyboardButton(text={"uz":"📨 Do‘stni taklif qilish","ru":"📨 Пригласить друга","en":"📨 Invite a friend"}[lang], url=f"https://t.me/share/url?url={quote(invite_url, safe='')}&text={quote(share_text)}")])
+        await message.answer(invite_text, reply_markup=InlineKeyboardMarkup(inline_keyboard=invite_rows))
+        status_key = {
+            "approved": "profile_review_approved_label",
+            "pending": "profile_review_pending_label",
+            "rejected": "profile_review_rejected_label",
+        }.get(u["moderation_status"], "profile_review_pending_label")
+        await message.answer(tr(lang, "profile_review_status", status=tr(lang, status_key)))
+        await message.answer(
+            tr(lang, "profile_edit_title"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=tr(lang, "edit_name_button"), callback_data="profile_edit:name"),
+                 InlineKeyboardButton(text=tr(lang, "edit_age_button"), callback_data="profile_edit:age")],
+                [InlineKeyboardButton(text=tr(lang, "edit_gender_button"), callback_data="profile_edit:gender"),
+                 InlineKeyboardButton(text=tr(lang, "edit_preference_button"), callback_data="profile_edit:looking_for")],
+                [InlineKeyboardButton(text=tr(lang, "edit_city_button"), callback_data="profile_edit:city"),
+                 InlineKeyboardButton(text=tr(lang, "edit_bio_button"), callback_data="profile_edit:bio")],
+                [InlineKeyboardButton(text=tr(lang, "edit_photo_button"), callback_data="profile_edit:photo")],
+            ])
+        )
+
+    @dp.callback_query(F.data.startswith("profile_edit:"))
+    async def profile_edit_start(call: CallbackQuery, state: FSMContext):
+        field = call.data.split(":", 1)[1]
+        lang = get_language(call.from_user.id)
+        if field == "gender":
+            male, female = gender_choices(lang)
+            await state.set_state(ProfileEdit.gender)
+            await call.message.answer(tr(lang, "edit_gender_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
+        if field == "looking_for":
+            male, female, any_choice = preference_choices(lang)
+            await state.set_state(ProfileEdit.looking_for)
+            await call.message.answer(tr(lang, "edit_preference_prompt"), reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text=male), KeyboardButton(text=female)], [KeyboardButton(text=any_choice)]],
+                resize_keyboard=True, one_time_keyboard=True
+            ))
+            await call.answer()
+            return
+        prompt_keys = {
+            "name": ("edit_name_prompt", ProfileEdit.name),
+            "age": ("edit_age_prompt", ProfileEdit.age),
+            "city": ("edit_city_prompt", ProfileEdit.city),
+            "bio": ("edit_bio_prompt", ProfileEdit.bio),
+            "photo": ("edit_photo_prompt", ProfileEdit.photo),
+        }
+        if field not in prompt_keys:
+            await call.answer("Noma’lum bo‘lim.", show_alert=True)
+            return
+        prompt_key, next_state = prompt_keys[field]
+        await state.set_state(next_state)
+        await call.message.answer(
+            tr(lang, prompt_key),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"✖️ Bekor qilish","ru":"✖️ Отмена","en":"✖️ Cancel"}[lang], callback_data="flow:cancel")
+            ]])
+        )
+        await call.answer()
+
+    @dp.message(ProfileEdit.name)
+    async def profile_edit_name(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 30:
+            await message.answer(tr(lang, "edit_name_invalid"))
+            return
+        run("UPDATE users SET name=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.age)
+    async def profile_edit_age(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        try:
+            value = int(message.text or "")
+        except ValueError:
+            await message.answer(tr(lang, "edit_age_invalid"))
+            return
+        if not 18 <= value <= 99:
+            await message.answer(tr(lang, "age_range"))
+            return
+        run("UPDATE users SET age=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.gender)
+    async def profile_edit_gender(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = gender_from_label(lang, (message.text or "").strip())
+        if not value:
+            await message.answer(tr(lang, "gender_invalid"))
+            return
+        run("UPDATE users SET gender=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.looking_for)
+    async def profile_edit_preference(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = preference_from_label(lang, (message.text or "").strip())
+        if value is None:
+            await message.answer(tr(lang, "preference_invalid"))
+            return
+        run("UPDATE users SET looking_for=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.city)
+    async def profile_edit_city(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = (message.text or "").strip()
+        if not 2 <= len(value) <= 50:
+            await message.answer(tr(lang, "edit_city_invalid"))
+            return
+        run("UPDATE users SET city=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.photo, F.photo)
+    async def profile_edit_photo(message: Message, state: FSMContext):
+        photo = message.photo[-1]
+        lang = get_language(message.from_user.id)
+        run("UPDATE users SET photo_id=?,moderation_status='pending' WHERE id=?", (photo.file_id, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.photo, Command("removephoto"))
+    async def profile_remove_photo(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        run("UPDATE users SET photo_id=NULL,moderation_status='pending' WHERE id=?", (message.from_user.id,))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.message(ProfileEdit.photo)
+    async def profile_photo_invalid(message: Message):
+        lang = get_language(message.from_user.id)
+        await message.answer(tr(lang, "photo_edit_invalid"))
+
+    @dp.message(ProfileEdit.bio)
+    async def profile_edit_bio(message: Message, state: FSMContext):
+        lang = get_language(message.from_user.id)
+        value = (message.text or "").strip()
+        if not 10 <= len(value) <= 300:
+            await message.answer(tr(lang, "edit_bio_invalid"))
+            return
+        run("UPDATE users SET bio=?,moderation_status='pending' WHERE id=?", (value, message.from_user.id))
+        await state.clear()
+        await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
+
+    @dp.callback_query(F.data == "profile:hide")
+    async def hide_profile(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        run("UPDATE users SET active=0 WHERE id=? AND banned=0", (uid,))
+        await call.answer(tr(lang, "profile_hidden"), show_alert=True)
+        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text={"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"}[lang], callback_data="profile:show")
+        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
+        await call.message.answer(tr(lang, "profile_hidden"))
+
+    @dp.callback_query(F.data == "profile:show")
+    async def show_profile_callback(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        profile = one("SELECT moderation_status,banned FROM users WHERE id=?", (uid,))
+        if not profile or profile["banned"]:
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
+            return
+        if profile["moderation_status"] != "approved":
+            await call.answer(tr(lang, "profile_pending_blocked"), show_alert=True)
+            return
+        run("UPDATE users SET active=1 WHERE id=?", (uid,))
+        await call.answer(tr(lang, "profile_shown"), show_alert=True)
+        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text={"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"}[lang], callback_data="profile:hide")
+        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
+        await call.message.answer(tr(lang, "profile_shown"))
+
+    @dp.message(Command("show"))
+    @dp.message(F.text.in_(MENU_TEXTS["show"]))
+    async def show_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        lang = get_language(message.from_user.id)
+        if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
+            await message.answer(tr(lang, "banned"))
+            return
+        profile = one("SELECT moderation_status FROM users WHERE id=? AND banned=0", (message.from_user.id,))
+        if not profile:
+            await message.answer(tr(lang, "not_registered"))
+            return
+        if profile["moderation_status"] != "approved":
+            await message.answer(tr(lang, "profile_pending_blocked"))
+            return
+        run("UPDATE users SET active=1 WHERE id=?", (message.from_user.id,))
+        await message.answer(tr(lang, "profile_shown"), reply_markup=main_menu(lang, message.from_user.id))
+
+    async def purge_user_account(uid: int):
+        run("DELETE FROM users WHERE id=?", (uid,))
+        run("DELETE FROM likes WHERE liker=? OR liked=?", (uid, uid))
+        run("DELETE FROM skips WHERE skipper=? OR skipped=?", (uid, uid))
+        run("DELETE FROM blocks WHERE blocker=? OR blocked=?", (uid, uid))
+        run("DELETE FROM reports WHERE reporter=? OR reported=?", (uid, uid))
+        run("DELETE FROM support_tickets WHERE user_id=?", (uid,))
+        run("DELETE FROM payments WHERE user_id=?", (uid,))
+        run("DELETE FROM rate_limits WHERE user_id=?", (uid,))
+        run("DELETE FROM fsm_data WHERE storage_key LIKE ?", (f"%:{uid}:%",))
+
+    @dp.callback_query(F.data == "profile:delete")
+    async def delete_profile_callback(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        await call.message.answer(
+            tr(lang, "delete_confirm"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=tr(lang, "delete_yes"), callback_data="delete:confirm")],
+                [InlineKeyboardButton(text=tr(lang, "delete_cancel"), callback_data="delete:cancel")],
+            ])
+        )
+        await call.answer()
+
+    @dp.message(Command("deleteprofile"))
+    async def delete_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
+        lang = get_language(message.from_user.id)
+        await message.answer(
+            tr(lang, "delete_confirm"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=tr(lang, "delete_yes"), callback_data="delete:confirm")],
+                [InlineKeyboardButton(text=tr(lang, "delete_cancel"), callback_data="delete:cancel")],
+            ])
+        )
+
+    @dp.callback_query(F.data == "delete:cancel")
+    async def delete_profile_cancel(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        await call.answer(tr(lang, "delete_cancel"))
+        await call.message.answer(tr(lang, "delete_cancelled"), reply_markup=main_menu(lang, call.from_user.id))
+
+    @dp.callback_query(F.data == "delete:confirm")
+    async def delete_profile_confirm(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        if not one("SELECT id FROM users WHERE id=?", (uid,)):
+            await call.answer(tr(lang, "delete_missing"), show_alert=True)
+            return
+        await purge_user_account(uid)
+        await call.answer(tr(lang, "profile_deleted"))
+        await call.message.answer(tr(lang, "profile_deleted"))
+
+    @dp.message(Command("mydata"))
+    async def export_my_data(message: Message):
+        uid = message.from_user.id
+        profile = one("SELECT * FROM users WHERE id=?", (uid,))
+        if not profile:
+            await message.answer(tr(get_language(uid), "mydata_missing"))
+            return
+        payload = {
+            "profile": dict(profile),
+            "counts": {
+                "likes_sent": one("SELECT COUNT(*) n FROM likes WHERE liker=?", (uid,))["n"],
+                "likes_received": one("SELECT COUNT(*) n FROM likes WHERE liked=?", (uid,))["n"],
+                "matches": one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker=?", (uid,))["n"],
+            },
+            "reports_submitted": [dict(row) for row in all_rows(
+                "SELECT id,reported,reason,created_at,status FROM reports WHERE reporter=? ORDER BY id", (uid,)
+            )],
             "support_tickets": [dict(row) for row in all_rows(
                 "SELECT id,message,status,created_at,reply,replied_at FROM support_tickets WHERE user_id=? ORDER BY id", (uid,)
             )],
@@ -821,7 +1826,7 @@ async def main():
         await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
 
     @dp.message(Command("admin"))
-    @dp.message(F.text.in_(["🛠 Admin boshqaruvi", "🛠 Панель администратора", "🛠 Admin dashboard", "🛠 Admin panel", "🛠 Админ-панель"]))
+    @dp.message(F.text.in_(MENU_TEXTS["admin"] + ["🛠 Admin panel", "🛠 Админ-панель"]))
     async def admin(message: Message, state: FSMContext):
         await leave_active_chat(state)
         if message.from_user.id not in ADMIN_IDS:
@@ -833,8 +1838,12 @@ async def main():
         reports = one("SELECT COUNT(*) n FROM reports WHERE status='open'")["n"]
         banned = one("SELECT COUNT(*) n FROM users WHERE banned=1")["n"]
         await message.answer(
-            f"🛠 <b>Admin panel</b>\nJami foydalanuvchi: {users}\nFaol tasdiqlangan profil: {active}\n"
-            f"Tekshiruvdagi anketalar: {pending_profiles}\nOchiq shikoyatlar: {reports}\nBloklangan akkauntlar: {banned}",
+            f"🛠 <b>LoveOrbit boshqaruvi</b>\n"
+            f"👥 Foydalanuvchilar: <b>{users}</b>\n"
+            f"💚 Faol profillar: <b>{active}</b>\n"
+            f"🕓 Tekshiruvda: <b>{pending_profiles}</b>\n"
+            f"🚩 Ochiq shikoyatlar: <b>{reports}</b>\n"
+            f"🚫 Bloklanganlar: <b>{banned}</b>",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="📊 Statistika", callback_data="admin:stats"),
                  InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin:users")],
@@ -860,7 +1869,7 @@ async def main():
         action = call.data.split(":", 1)[1]
         if action == "home":
             lang = get_language(call.from_user.id)
-            await call.message.answer("💞 <b>LoveOrbit</b>\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
+            await call.message.answer("💞 <b>LoveOrbit</b>\\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
             await call.answer()
             return
         if action == "channel":
