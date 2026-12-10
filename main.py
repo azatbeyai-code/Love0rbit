@@ -370,7 +370,7 @@ MENU_TEXTS = {
 }
 
 
-def get_languagedef get_language(user_id: int) -> str:
+def get_language(user_id: int) -> str:
     row = one("SELECT language FROM users WHERE id=?", (user_id,))
     return row["language"] if row and row["language"] in {"uz", "ru", "en"} else "uz"
 
@@ -408,7 +408,7 @@ def other_menu(lang="uz"):
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
-class Register(StatesGroup):class Register(StatesGroup):
+class Register(StatesGroup):
     name = State()
     age = State()
     gender = State()
