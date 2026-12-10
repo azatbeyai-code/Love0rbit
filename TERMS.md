@@ -3,7 +3,7 @@
 **Loyiha:** LoveOrbit Telegram tanishuv boti  
 **Oxirgi yangilanish:** 10-dekabr 2026
 
-Bu shartlar LoveOrbit’dan foydalanish tartibini belgilaydi. Ommaviy ishga tushirishdan oldin operator ularni amaldagi qonunchilik va to‘lov qoidalariga moslab ko‘rib chiqishi kerak.
+Ushbu shartlar LoveOrbit’dan foydalanish tartibini belgilaydi. Ommaviy ishga tushirishdan oldin operator ularni amaldagi qonunchilik va to‘lov qoidalariga moslab tekshirishi kerak.
 
 ## 1. Yosh talabi
 
@@ -17,19 +17,19 @@ Profil surati va tavsifingiz boshqa foydalanuvchilarga ko‘rinishi mumkin. Joyl
 
 ## 3. Xabarlar va xavfsizlik
 
-Chat faqat o‘zaro matchdan keyin ochiladi. Xabarlar bot orqali yetkaziladi; xizmat end-to-end shifrlangan messenjer emas. Shubhali foydalanuvchini bloklang yoki shikoyat qiling. Yangi va tahrirlangan profillar boshqa foydalanuvchilarga ko‘rsatilishidan oldin moderator tomonidan qo‘lda tasdiqlanadi. Moderatorlar shikoyatlarni ko‘rib chiqishi, profilni yashirishi yoki akkauntni cheklashi mumkin.
+Chat faqat o‘zaro matchdan keyin ochiladi. Xabarlar bot orqali yetkaziladi; xizmat end-to-end shifrlangan messenjer emas. Shubhali foydalanuvchini bloklang yoki shikoyat qiling. Yangi va tahrirlangan profillar boshqa foydalanuvchilarga ko‘rsatilishidan oldin moderator tomonidan qo‘lda tasdiqlanadi.
 
-Onlayn tanishuvdan tashqari uchrashuvlar foydalanuvchining o‘z mas’uliyatida. Pul yubormang, parol yoki bank ma’lumotlarini bermang, shaxsiy uchrashuvda ehtiyot choralariga rioya qiling.
+Onlayn tanishuvdan tashqari uchrashuvlar foydalanuvchining o‘z mas’uliyatida. Pul yubormang, parol yoki bank ma’lumotlarini bermang va shaxsiy uchrashuvda ehtiyot choralariga rioya qiling.
 
-## 4. Media arxivi va ma’lumotlar
+## 4. Media va ma’lumotlar
 
-Operator Google Drive media arxivini yoqqan taqdirda, foydalanuvchidan alohida rozilik so‘raladi. Chat media fayllari faqat ikkala ishtirokchi rozilik berganida arxivlanadi. Arxivga rozilik bermaslik asosiy tanishuv funksiyalaridan foydalanishni cheklamaydi. Batafsil ma’lumot uchun Maxfiylik siyosatini o‘qing.
+Bot profil ma’lumotlari va profil surati identifikatorini xizmat ko‘rsatish uchun saqlaydi. Chatdagi media suhbatdoshga yetkazish uchun Telegram orqali uzatiladi. LoveOrbit Google Drive yoki boshqa tashqi media arxividan foydalanmaydi. Batafsil ma’lumot uchun Maxfiylik siyosatini o‘qing.
 
 ## 5. Premium va to‘lovlar
 
-Premium Telegram Stars orqali sotib olinadi. Narx va amal qilish muddati botning Premium bo‘limida ko‘rsatiladi. Premium hozirda kunlik Like cheklovini olib tashlaydi, profilni 24 soatga Boost qilish va Incognito rejimidan foydalanish imkonini beradi. Incognito faqat Premium faol bo‘lgan davrda profilingizni yangi qidiruv natijalaridan yashiradi.
+Premium Telegram Stars orqali sotib olinadi. Narx va amal qilish muddati botning Premium bo‘limida ko‘rsatiladi. Premium kunlik Like cheklovini olib tashlaydi, profilni 24 soatga Boost qilish va Incognito rejimidan foydalanish imkonini beradi. Incognito faqat Premium faol bo‘lgan davrda profilingizni yangi qidiruv natijalaridan yashiradi.
 
-To‘lov Telegram Stars tizimi orqali amalga oshiriladi. To‘lov bo‘yicha texnik muammo bo‘lsa, botdagi Yordam bo‘limiga murojaat qiling.
+To‘lov bo‘yicha texnik muammo bo‘lsa, botdagi Yordam bo‘limiga murojaat qiling.
 
 ## 6. Akkauntni to‘xtatish va o‘chirish
 
