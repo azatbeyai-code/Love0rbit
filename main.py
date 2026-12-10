@@ -127,8 +127,6 @@ for column, definition in (
     ("first_seen_at", "TEXT"),
     ("registered_at", "TEXT"),
     ("language_selected", "INTEGER NOT NULL DEFAULT 0"),
-    ("media_consent", "INTEGER NOT NULL DEFAULT 0"),
-    ("media_consent_decided_at", "TEXT"),
     ("incognito", "INTEGER NOT NULL DEFAULT 0"),
     ("moderation_status", "TEXT NOT NULL DEFAULT 'approved'"),
 ):
@@ -188,7 +186,7 @@ def validate_database_snapshot(content: bytes) -> tuple[bool, str]:
         required_columns = {
             "id", "name", "age", "gender", "looking_for", "city", "bio", "photo_id",
             "active", "banned", "consent_at", "premium_until", "boost_until",
-            "first_seen_at", "registered_at", "media_consent", "media_consent_decided_at", "incognito",
+            "first_seen_at", "registered_at", "incognito",
             "moderation_status",
         }
         if not required_columns.issubset(user_columns):
@@ -439,10 +437,22 @@ class FilterEdit(StatesGroup):
 
 
 def profile_text(u, lang="uz"):
+    heading = {
+        "uz": "✨ <b>YANGI TANISHUV</b>",
+        "ru": "✨ <b>НОВОЕ ЗНАКОМСТВО</b>",
+        "en": "✨ <b>NEW CONNECTION</b>",
+    }.get(lang, "✨ <b>NEW CONNECTION</b>")
+    name = escape(str(u["name"] or ""))
+    city = escape(str(u["city"] or "—"))
+    bio = escape(str(u["bio"] or tr(lang, "profile_bio_missing")))
     return (
-        f"👤 <b>{escape(str(u['name'] or ''))}</b>, {u['age']}\n"
-        f"📍 {escape(str(u['city'] or ''))}\n"
-        f"📝 {escape(str(u['bio'] or tr(lang, 'profile_bio_missing')))}"
+        f"{heading}\n"
+        "━━━━━━━━━━━━━━\n"
+        f"👤 <b>{name}</b> · {u['age']}\n"
+        f"📍 {city}\n\n"
+        f"💬 {bio}\n"
+        "━━━━━━━━━━━━━━\n"
+        "<i>LoveOrbit · 18+</i>"
     )
 
 
