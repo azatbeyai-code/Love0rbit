@@ -28,6 +28,12 @@ jobs:
           assert "Enter your name" in tr("en", "edit_name_prompt")
           assert gender_from_label("ru", "Женщина") == "Ayol"
           assert preference_from_label("en", "No preference") == "all"
+          user_menu = main.main_menu("uz", 123456)
+          admin_menu = main.main_menu("uz", 8501495238)
+          assert len(user_menu.keyboard) == 3, "User main menu should stay compact"
+          assert len(admin_menu.keyboard) == 4, "Admin should get one extra admin-only entry"
+          assert admin_menu.keyboard[-1][0].text == "🛠 Admin boshqaruvi"
+          assert len(main.other_menu("uz").keyboard) == 4, "Secondary menu should expose the remaining sections"
 
           cols = {r["name"] for r in main.all_rows("PRAGMA table_info(users)")}
           assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
