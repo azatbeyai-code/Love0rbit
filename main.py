@@ -361,6 +361,8 @@ def main_menu(lang="uz", user_id=None):
         [KeyboardButton(text=MENU_TEXTS["chats"][idx]), KeyboardButton(text=MENU_TEXTS["profile"][idx])],
         [KeyboardButton(text=MENU_TEXTS["other"][idx])],
     ]
+    if user_id in ADMIN_IDS:
+        rows.append([KeyboardButton(text={"uz":"🛠 Admin boshqaruvi","ru":"🛠 Панель администратора","en":"🛠 Admin dashboard"}[lang])])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
@@ -819,7 +821,7 @@ async def main():
         await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
 
     @dp.message(Command("admin"))
-    @dp.message(F.text.in_(["🛠 Admin panel", "🛠 Админ-панель"]))
+    @dp.message(F.text.in_(["🛠 Admin boshqaruvi", "🛠 Панель администратора", "🛠 Admin dashboard", "🛠 Admin panel", "🛠 Админ-панель"]))
     async def admin(message: Message, state: FSMContext):
         await leave_active_chat(state)
         if message.from_user.id not in ADMIN_IDS:
@@ -858,7 +860,7 @@ async def main():
         action = call.data.split(":", 1)[1]
         if action == "home":
             lang = get_language(call.from_user.id)
-            await call.message.answer("💞 <b>LoveOrbit</b>\\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
+            await call.message.answer("💞 <b>LoveOrbit</b>\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
             await call.answer()
             return
         if action == "channel":
