@@ -1869,7 +1869,7 @@ async def main():
         action = call.data.split(":", 1)[1]
         if action == "home":
             lang = get_language(call.from_user.id)
-            await call.message.answer("💞 <b>LoveOrbit</b>\\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
+            await call.message.answer("💞 <b>LoveOrbit</b>\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
             await call.answer()
             return
         if action == "channel":
