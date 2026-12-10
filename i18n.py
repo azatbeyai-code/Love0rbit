@@ -349,9 +349,9 @@ TEXTS.update({
     "profile_hidden": {"uz": "Profilingiz boshqalarga ko‘rinmaydi. Qayta faollashtirish uchun /show yozing.", "ru": "Ваша анкета скрыта. Чтобы снова показать её, отправьте /show.", "en": "Your profile is hidden. Send /show to make it visible again."},
     "profile_shown": {"uz": "Profilingiz yana faol.", "ru": "Ваша анкета снова активна.", "en": "Your profile is active again."},
     "delete_confirm": {
-        "uz": "⚠️ Profilingiz, matchlaringiz, Like’laringiz va murojaatlaringiz o‘chiriladi. Arxivlangan media ham Drive’dan o‘chiriladi; texnik xatoda admin qayta o‘chirish uchun navbatga qo‘yadi. Davom etasizmi?",
-        "ru": "⚠️ Ваша анкета, совпадения, лайки и обращения будут удалены. Архивные медиа также будут удалены из Drive; при ошибке удаление будет поставлено в очередь. Продолжить?",
-        "en": "⚠️ Your profile, matches, Likes and support tickets will be deleted. Archived media will also be deleted from Drive; failed deletions are queued for admin retry. Continue?",
+        "uz": "⚠️ Profilingiz, matchlaringiz, Like’laringiz va yordam murojaatlaringiz o‘chiriladi. Davom etasizmi?",
+        "ru": "⚠️ Ваша анкета, совпадения, лайки и обращения в поддержку будут удалены. Продолжить?",
+        "en": "⚠️ Your profile, matches, Likes and support tickets will be deleted. Continue?",
     },
     "delete_yes": {"uz": "🗑 Ha, profilimni o‘chirish", "ru": "🗑 Да, удалить анкету", "en": "🗑 Yes, delete my profile"},
     "delete_cancel": {"uz": "Bekor qilish", "ru": "Отмена", "en": "Cancel"},
@@ -394,9 +394,9 @@ TEXTS.update({
 TEXTS.update({
     "settings_title": {"uz": "⚙️ <b>Sozlamalar</b>", "ru": "⚙️ <b>Настройки</b>", "en": "⚙️ <b>Settings</b>"},
     "settings_body": {
-        "uz": "Til: {language}\nKerakli sozlamani quyidagi tugmalar orqali tanlang. Media arxivi faqat Google Drive ulangan va rozilik berilgan bo‘lsa ishlaydi.",
-        "ru": "Язык: {language}\nВыберите нужную настройку с помощью кнопок ниже. Медиаархив работает только после подключения Google Drive и получения согласия.",
-        "en": "Language: {language}\nChoose a setting using the buttons below. Media archiving works only after Google Drive is connected and consent is granted.",
+        "uz": "Til: {language}\nHisobingiz va maxfiylik sozlamalarini shu yerdan boshqaring.",
+        "ru": "Язык: {language}\nУправляйте аккаунтом и настройками конфиденциальности здесь.",
+        "en": "Language: {language}\nManage your account and privacy settings here.",
     },
     "consent_saved": {"uz": "Rozilik saqlandi.", "ru": "Согласие сохранено.", "en": "Consent saved."},
     "language_invalid": {"uz": "Til tanlovi noto‘g‘ri.", "ru": "Неверный выбор языка.", "en": "Invalid language selection."},
@@ -429,11 +429,6 @@ TEXTS.update({
 })
 
 TEXTS.update({
-    "media_archive_off": {
-        "uz": "Google Drive media arxivi hali administrator tomonidan sozlanmagan yoki o‘chiq. Hozircha fayllaringiz Drive’ga arxivlanmaydi. Ulangandan keyin bu sahifada rozilik berishingiz yoki rad etishingiz mumkin.",
-        "ru": "Медиаархив Google Drive ещё не настроен администратором или отключён. Пока ваши файлы не архивируются на Drive. После подключения вы сможете дать или отозвать согласие на этой странице.",
-        "en": "The Google Drive media archive has not been configured by the administrator or is disabled. Your files are not being archived to Drive yet. After setup, you can grant or withdraw consent on this page.",
-    },
     "consent_saved": {
         "uz": "Rozilik saqlandi.",
         "ru": "Согласие сохранено.",
@@ -443,26 +438,6 @@ TEXTS.update({
         "uz": "Roziligingiz saqlandi.",
         "ru": "Ваше согласие сохранено.",
         "en": "Your consent has been saved.",
-    },
-    "media_choice_saved": {
-        "uz": "Tanlovingiz saqlandi.",
-        "ru": "Ваш выбор сохранён.",
-        "en": "Your choice has been saved.",
-    },
-    "media_choice_saved_deleted": {
-        "uz": "Rozilik bekor qilindi. Oldingi arxiv fayllari o‘chirildi yoki o‘chirish navbatiga qo‘yildi.",
-        "ru": "Согласие отозвано. Ранее архивированные файлы удалены или поставлены в очередь на удаление.",
-        "en": "Consent was revoked. Previously archived files were deleted or queued for deletion.",
-    },
-    "media_consent_register": {
-        "uz": "Avval ro‘yxatdan o‘ting.",
-        "ru": "Сначала зарегистрируйтесь.",
-        "en": "Please register first.",
-    },
-    "media_choice_invalid": {
-        "uz": "Noto‘g‘ri tanlov.",
-        "ru": "Неверный выбор.",
-        "en": "Invalid choice.",
     },
     "incoming_like_missing": {
         "uz": "Bu Like endi mavjud emas.",
