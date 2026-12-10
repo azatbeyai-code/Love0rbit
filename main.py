@@ -7,6 +7,7 @@ import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from html import escape
+from urllib.parse import quote
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
@@ -145,6 +146,13 @@ CREATE TABLE IF NOT EXISTS db_backups (
  created_at TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT 'stored'
 );
+CREATE TABLE IF NOT EXISTS bot_settings (
+ key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS referrals (
+ referred_id INTEGER PRIMARY KEY, referrer_id INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
 """)
 db.commit()
 
@@ -497,8 +505,6 @@ MENU_TEXTS = {
     "filters": ["🎯 Qidiruv filtri", "🎯 Фильтры поиска", "🎯 Search filters"],
     "premium": ["👑 Premium", "👑 Премиум", "👑 Premium"],
     "settings": ["⚙️ Sozlamalar", "⚙️ Настройки", "⚙️ Settings"],
-    "hide": ["🙈 Profilni yashirish", "🙈 Скрыть анкету", "🙈 Hide profile"],
-    "delete": ["🗑 Profilni o‘chirish", "🗑 Удалить анкету", "🗑 Delete profile"],
     "help": ["ℹ️ Yordam", "ℹ️ Помощь", "ℹ️ Help"],
     "show": ["👁 Profilni ko‘rsatish", "👁 Показать анкету", "👁 Show profile"],
     "stopchat": ["⏹ Suhbatni tugatish", "⏹ Завершить чат", "⏹ End chat"],
@@ -548,8 +554,6 @@ def main_menu(lang="uz", user_id=None):
         [KeyboardButton(text=MENU_TEXTS["likes"][idx]), KeyboardButton(text=MENU_TEXTS["chats"][idx])],
         [KeyboardButton(text=MENU_TEXTS["profile"][idx]), KeyboardButton(text=MENU_TEXTS["filters"][idx])],
         [KeyboardButton(text=MENU_TEXTS["premium"][idx]), KeyboardButton(text=MENU_TEXTS["settings"][idx])],
-        [KeyboardButton(text=MENU_TEXTS["show"][idx]), KeyboardButton(text=MENU_TEXTS["hide"][idx])],
-        [KeyboardButton(text=MENU_TEXTS["delete"][idx]), KeyboardButton(text=MENU_TEXTS["stopchat"][idx])],
         [KeyboardButton(text=MENU_TEXTS["help"][idx])],
     ]
     if user_id in ADMIN_IDS:
@@ -572,6 +576,12 @@ class ChatFlow(StatesGroup):
     chatting = State()
 
 
+async def leave_active_chat(state: FSMContext) -> None:
+    """Stop relaying messages when the user navigates away from an active chat."""
+    if await state.get_state() == ChatFlow.chatting.state:
+        await state.clear()
+
+
 class ReportFlow(StatesGroup):
     reason = State()
 
@@ -588,6 +598,10 @@ class ProfileEdit(StatesGroup):
 
 class AdminBroadcast(StatesGroup):
     message = State()
+
+
+class AdminChannelFlow(StatesGroup):
+    channel = State()
 
 
 class SupportFlow(StatesGroup):
@@ -704,15 +718,117 @@ async def main():
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=SQLiteFSMStorage())
 
+    async def required_channel_middleware(handler, event, data):
+        user = getattr(event, "from_user", None)
+        if not user or user.id in ADMIN_IDS:
+            return await handler(event, data)
+        # Let onboarding establish language/consent, and let the explicit recheck callback run.
+        if isinstance(event, Message) and (event.text or "").startswith("/start"):
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery) and event.data and (
+            event.data.startswith("language:") or event.data in {"consent:accept", "required_channel:check"}
+        ):
+            return await handler(event, data)
+        setting = one("SELECT value FROM bot_settings WHERE key='required_channel'")
+        if not setting or not setting["value"]:
+            return await handler(event, data)
+        try:
+            member = await bot.get_chat_member(setting["value"], user.id)
+            joined = member.status in {"creator", "administrator", "member"} or (member.status == "restricted" and getattr(member, "is_member", False))
+        except Exception:
+            logging.exception("Required channel middleware check failed for user %s", user.id)
+            joined = False
+        if joined:
+            return await handler(event, data)
+        lang = get_language(user.id)
+        await bot.send_message(
+            user.id,
+            {"uz":"🔒 Botdan foydalanish uchun avval kanalga obuna bo‘ling, so‘ng tekshiring.",
+             "ru":"🔒 Чтобы пользоваться ботом, подпишитесь на канал и проверьте подписку.",
+             "en":"🔒 Subscribe to the channel and check your membership to continue."}[lang],
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"📢 Kanalga obuna bo‘lish","ru":"📢 Подписаться на канал","en":"📢 Join channel"}[lang], url=f"https://t.me/{setting['value'].lstrip('@')}")
+            ], [InlineKeyboardButton(text={"uz":"✅ Obunani tekshirish","ru":"✅ Проверить подписку","en":"✅ Check subscription"}[lang], callback_data="required_channel:check")]])
+        )
+        if isinstance(event, CallbackQuery):
+            await event.answer()
+        return None
+
+    dp.message.outer_middleware(required_channel_middleware)
+    dp.callback_query.outer_middleware(required_channel_middleware)
+
+    async def enforce_required_channel(message: Message, user_id: int) -> bool:
+        if user_id in ADMIN_IDS:
+            return False
+        setting = one("SELECT value FROM bot_settings WHERE key='required_channel'")
+        if not setting or not setting["value"]:
+            return False
+        channel = setting["value"]
+        lang = get_language(user_id)
+        try:
+            member = await bot.get_chat_member(channel, user_id)
+            if member.status in {"creator", "administrator", "member"} or (member.status == "restricted" and getattr(member, "is_member", False)):
+                return False
+        except Exception:
+            logging.exception("Required channel membership check failed for user %s", user_id)
+        await message.answer(
+            {"uz":"🔒 Botdan foydalanish uchun avval rasmiy kanalimizga obuna bo‘ling, so‘ng tekshiring.",
+             "ru":"🔒 Чтобы пользоваться ботом, сначала подпишитесь на наш канал, затем нажмите проверку.",
+             "en":"🔒 Subscribe to our channel first, then tap Check subscription."}[lang],
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text={"uz":"📢 Kanalga obuna bo‘lish","ru":"📢 Подписаться на канал","en":"📢 Join channel"}[lang], url=f"https://t.me/{channel.lstrip('@')}")],
+                [InlineKeyboardButton(text={"uz":"✅ Obunani tekshirish","ru":"✅ Проверить подписку","en":"✅ Check subscription"}[lang], callback_data="required_channel:check")],
+            ])
+        )
+        return True
+
+    @dp.callback_query(F.data == "required_channel:check")
+    async def required_channel_check(call: CallbackQuery, state: FSMContext):
+        uid = call.from_user.id
+        setting = one("SELECT value FROM bot_settings WHERE key='required_channel'")
+        if not setting:
+            await call.answer("Obuna talabi o‘chirilgan.", show_alert=True)
+            return
+        try:
+            member = await bot.get_chat_member(setting["value"], uid)
+            joined = member.status in {"creator", "administrator", "member"} or (member.status == "restricted" and getattr(member, "is_member", False))
+        except Exception:
+            logging.exception("Required channel recheck failed for user %s", uid)
+            joined = False
+        if not joined:
+            await call.answer({"uz":"Hali obuna aniqlanmadi. Kanalga qo‘shiling.","ru":"Подписка пока не найдена. Вступите в канал.","en":"Subscription not found yet. Join the channel."}[get_language(uid)], show_alert=True)
+            return
+        await call.answer({"uz":"Obuna tasdiqlandi!","ru":"Подписка подтверждена!","en":"Subscription confirmed!"}[get_language(uid)])
+        profile = one("SELECT consent_at,name FROM users WHERE id=?", (uid,))
+        lang = get_language(uid)
+        if not profile or not profile["consent_at"]:
+            prompts = {"uz":"Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.","ru":"Примите условия использования и политику конфиденциальности.","en":"Please accept the terms of use and privacy policy to continue."}
+            await call.message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
+        elif profile["name"]:
+            await call.message.answer({"uz":"💞 LoveOrbit’ga xush kelibsiz!","ru":"💞 Добро пожаловать в LoveOrbit!","en":"💞 Welcome to LoveOrbit!"}[lang], reply_markup=main_menu(lang, uid))
+        else:
+            await start_registration(call.message, state, uid)
+
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
         now = datetime.now(timezone.utc).isoformat()
         run("INSERT OR IGNORE INTO users(id,created_at,first_seen_at,last_seen) VALUES(?,?,?,?)",
             (message.from_user.id, now, now, now))
+        # Record one inviter per account; self-referrals and referral overwrites are rejected.
+        start_parts = (message.text or "").split(maxsplit=1)
+        payload = start_parts[1].strip() if len(start_parts) > 1 else ""
+        if payload.startswith("ref_") and payload[4:].isdigit():
+            inviter = int(payload[4:])
+            if inviter != message.from_user.id and one("SELECT id FROM users WHERE id=?", (inviter,)):
+                run("INSERT OR IGNORE INTO referrals(referred_id,referrer_id,created_at) VALUES(?,?,?)",
+                    (message.from_user.id, inviter, now))
         u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
         if u and u["banned"]:
             await message.answer(tr(get_language(message.from_user.id), "banned"))
             return
+        if u and u["language_selected"]:
+            if await enforce_required_channel(message, message.from_user.id):
+                return
         if u and not u["language_selected"]:
             await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
@@ -749,6 +865,8 @@ async def main():
             "ON CONFLICT(id) DO UPDATE SET consent_at=excluded.consent_at,last_seen=excluded.last_seen",
             (uid, now, now, now))
         await call.answer(tr(get_language(call.from_user.id), "consent_saved"))
+        if await enforce_required_channel(call.message, uid):
+            return
         profile = one("SELECT name,media_consent_decided_at FROM users WHERE id=?", (uid,))
         if MEDIA_ARCHIVE_ACTIVE and profile and profile["media_consent_decided_at"] is None:
             lang = get_language(uid)
@@ -872,7 +990,8 @@ async def main():
         ]))
 
     @dp.callback_query(F.data.startswith("language:"))
-    async def language_set(call: CallbackQuery):
+    async def language_set(call: CallbackQuery, state: FSMContext):
+        await leave_active_chat(state)
         lang = call.data.split(":", 1)[1]
         if lang not in {"uz", "ru", "en"}:
             await call.answer(tr(get_language(call.from_user.id), "language_invalid"), show_alert=True)
@@ -882,6 +1001,8 @@ async def main():
         run("INSERT INTO users(id,created_at,language) VALUES(?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET language=excluded.language,language_selected=1", (uid, now, lang))
         await call.answer()
+        if await enforce_required_channel(call.message, uid):
+            return
         existing = one("SELECT consent_at,name,media_consent_decided_at FROM users WHERE id=?", (uid,))
         if existing and existing["consent_at"]:
             if MEDIA_ARCHIVE_ACTIVE and existing["media_consent_decided_at"] is None:
@@ -1023,16 +1144,19 @@ async def main():
         await message.answer(tr(get_language(message.from_user.id), "photo_invalid"))
 
     @dp.message(F.text.in_(MENU_TEXTS["browse"]))
-    async def browse(message: Message):
+    async def browse(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         await show_next(message, message.from_user.id)
 
     @dp.message(F.text.in_(MENU_TEXTS["matches"]))
-    async def matches(message: Message):
+    async def matches(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         await show_matches(message, message.from_user.id)
 
 
     @dp.message(F.text.in_(MENU_TEXTS["likes"]))
-    async def incoming_likes(message: Message):
+    async def incoming_likes(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         rows = all_rows("""
             SELECT u.* FROM users u
@@ -1071,7 +1195,8 @@ async def main():
         await call.answer()
 
     @dp.message(F.text.in_(MENU_TEXTS["filters"]))
-    async def search_filters(message: Message):
+    async def search_filters(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         lang = get_language(uid)
         u = one("SELECT min_age,max_age,search_city,looking_for FROM users WHERE id=?", (uid,))
@@ -1215,7 +1340,8 @@ async def main():
         await message.answer(tr(lang, "payment_success", expiry=expiry), reply_markup=main_menu(lang, uid))
 
     @dp.message(F.text.in_(MENU_TEXTS["premium"]))
-    async def premium_info(message: Message):
+    async def premium_info(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         lang = get_language(uid)
         if not one("SELECT id FROM users WHERE id=? AND consent_at IS NOT NULL AND banned=0", (uid,)):
@@ -1308,7 +1434,8 @@ async def main():
         await call.answer()
 
     @dp.message(F.text.in_(MENU_TEXTS["settings"]))
-    async def settings_info(message: Message):
+    async def settings_info(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         lang = get_language(uid)
         lang_label = {"uz":"O‘zbekcha", "ru":"Русский", "en":"English"}[lang]
@@ -1389,6 +1516,7 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["chats"]))
     async def chats(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         rows = all_rows("""SELECT u.id,u.name,u.age FROM users u
           JOIN likes a ON a.liked=u.id AND a.liker=?
@@ -1419,7 +1547,19 @@ async def main():
         await state.set_state(ChatFlow.chatting)
         await state.update_data(chat_target=target)
         u = one("SELECT name FROM users WHERE id=?", (target,))
-        await call.message.answer(tr(lang, "chat_intro", name=escape(str(u["name"]))))
+        await call.message.answer(
+            tr(lang, "chat_intro", name=escape(str(u["name"]))),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text={"uz":"⏹ Suhbatni tugatish","ru":"⏹ Завершить чат","en":"⏹ End chat"}[lang], callback_data="chat:end")
+            ]])
+        )
+        await call.answer()
+
+    @dp.callback_query(F.data == "chat:end")
+    async def stop_chat_callback(call: CallbackQuery, state: FSMContext):
+        await state.clear()
+        lang = get_language(call.from_user.id)
+        await call.message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, call.from_user.id))
         await call.answer()
 
     @dp.message(Command("stopchat"))
@@ -1429,7 +1569,7 @@ async def main():
         lang = get_language(message.from_user.id)
         await message.answer(tr(lang, "chat_stop"), reply_markup=main_menu(lang, message.from_user.id))
 
-    @dp.message(ChatFlow.chatting, ~F.text.in_([label for labels in MENU_TEXTS.values() for label in labels]))
+    @dp.message(ChatFlow.chatting, ~F.text.in_([label for labels in MENU_TEXTS.values() for label in labels] + ["🛠 Admin panel", "🛠 Админ-панель"]))
     async def relay_chat(message: Message, state: FSMContext):
         data = await state.get_data()
         target = data.get("chat_target")
@@ -1514,6 +1654,7 @@ async def main():
 
     @dp.message(F.text.in_(MENU_TEXTS["profile"]))
     async def my_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         uid = message.from_user.id
         lang = get_language(uid)
         u = one("SELECT * FROM users WHERE id=?", (uid,))
@@ -1521,6 +1662,24 @@ async def main():
             await start_registration(message, state)
             return
         await send_profile(message, u, with_actions=False, lang=lang)
+        visibility = bool(u["active"])
+        profile_actions = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=({"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"} if visibility else {"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"})[lang], callback_data=("profile:hide" if visibility else "profile:show"))],
+            [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")],
+        ])
+        await message.answer({"uz":"Profil boshqaruvi:","ru":"Управление анкетой:","en":"Profile controls:"}[lang], reply_markup=profile_actions)
+        referrals_count = one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", (uid,))["n"]
+        try:
+            me = await bot.get_me()
+            invite_url = f"https://t.me/{me.username}?start=ref_{uid}"
+        except Exception:
+            invite_url = ""
+        invite_text = {"uz":f"👥 Do‘stlaringiz: {referrals_count} ta","ru":f"👥 Приглашено друзей: {referrals_count}","en":f"👥 Friends invited: {referrals_count}"}[lang]
+        invite_rows = [[InlineKeyboardButton(text={"uz":"👥 Do‘stlarim","ru":"👥 Мои друзья","en":"👥 My friends"}[lang], callback_data="referrals:list")]]
+        if invite_url:
+            share_text = {"uz":"LoveOrbit tanishuv botiga qo‘shiling!","ru":"Присоединяйтесь к LoveOrbit!","en":"Join LoveOrbit!"}[lang]
+            invite_rows.append([InlineKeyboardButton(text={"uz":"📨 Do‘stni taklif qilish","ru":"📨 Пригласить друга","en":"📨 Invite a friend"}[lang], url=f"https://t.me/share/url?url={quote(invite_url, safe='')}&text={quote(share_text)}")])
+        await message.answer(invite_text, reply_markup=InlineKeyboardMarkup(inline_keyboard=invite_rows))
         status_key = {
             "approved": "profile_review_approved_label",
             "pending": "profile_review_pending_label",
@@ -1674,15 +1833,39 @@ async def main():
         await state.clear()
         await message.answer(tr(lang, "profile_pending_review"), reply_markup=main_menu(lang, message.from_user.id))
 
-    @dp.message(F.text.in_(MENU_TEXTS["hide"]))
-    async def hide_profile(message: Message):
-        lang = get_language(message.from_user.id)
-        run("UPDATE users SET active=0 WHERE id=?", (message.from_user.id,))
-        await message.answer(tr(lang, "profile_hidden"))
+    @dp.callback_query(F.data == "profile:hide")
+    async def hide_profile(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        run("UPDATE users SET active=0 WHERE id=? AND banned=0", (uid,))
+        await call.answer(tr(lang, "profile_hidden"), show_alert=True)
+        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text={"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"}[lang], callback_data="profile:show")
+        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
+        await call.message.answer(tr(lang, "profile_hidden"))
+
+    @dp.callback_query(F.data == "profile:show")
+    async def show_profile_callback(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        profile = one("SELECT moderation_status,banned FROM users WHERE id=?", (uid,))
+        if not profile or profile["banned"]:
+            await call.answer(tr(lang, "not_registered"), show_alert=True)
+            return
+        if profile["moderation_status"] != "approved":
+            await call.answer(tr(lang, "profile_pending_blocked"), show_alert=True)
+            return
+        run("UPDATE users SET active=1 WHERE id=?", (uid,))
+        await call.answer(tr(lang, "profile_shown"), show_alert=True)
+        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text={"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"}[lang], callback_data="profile:hide")
+        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
+        await call.message.answer(tr(lang, "profile_shown"))
 
     @dp.message(Command("show"))
     @dp.message(F.text.in_(MENU_TEXTS["show"]))
-    async def show_profile(message: Message):
+    async def show_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         lang = get_language(message.from_user.id)
         if one("SELECT 1 FROM users WHERE id=? AND banned=1", (message.from_user.id,)):
             await message.answer(tr(lang, "banned"))
@@ -1717,8 +1900,21 @@ async def main():
         run("DELETE FROM media_archive_folders WHERE user_id=?", (uid,))
         run("DELETE FROM fsm_data WHERE storage_key LIKE ?", (f"%:{uid}:%",))
 
-    @dp.message(F.text.in_(MENU_TEXTS["delete"]))
-    async def delete_profile(message: Message):
+    @dp.callback_query(F.data == "profile:delete")
+    async def delete_profile_callback(call: CallbackQuery):
+        lang = get_language(call.from_user.id)
+        await call.message.answer(
+            tr(lang, "delete_confirm"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text=tr(lang, "delete_yes"), callback_data="delete:confirm")],
+                [InlineKeyboardButton(text=tr(lang, "delete_cancel"), callback_data="delete:cancel")],
+            ])
+        )
+        await call.answer()
+
+    @dp.message(Command("deleteprofile"))
+    async def delete_profile(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         lang = get_language(message.from_user.id)
         await message.answer(
             tr(lang, "delete_confirm"),
@@ -1779,7 +1975,8 @@ async def main():
         )
 
     @dp.message(F.text.in_(MENU_TEXTS["help"]))
-    async def help_message(message: Message):
+    async def help_message(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         lang = get_language(message.from_user.id)
         button = {"uz":"✉️ Administratorga yozish","ru":"✉️ Написать администратору","en":"✉️ Contact administrator"}[lang]
         await message.answer(
@@ -1867,7 +2064,8 @@ async def main():
 
     @dp.message(Command("admin"))
     @dp.message(F.text.in_(["🛠 Admin panel", "🛠 Админ-панель"]))
-    async def admin(message: Message):
+    async def admin(message: Message, state: FSMContext):
+        await leave_active_chat(state)
         if message.from_user.id not in ADMIN_IDS:
             await message.answer("Bu bo‘lim faqat administrator uchun.")
             return
@@ -1893,6 +2091,7 @@ async def main():
                 [InlineKeyboardButton(text="♻️ Bazani tiklash", callback_data="admin:restore")],
                 [InlineKeyboardButton(text="👑 Premium boshqaruvi", callback_data="admin:premium")],
                 [InlineKeyboardButton(text="☁️ Google Drive holati", callback_data="admin:drive")],
+                [InlineKeyboardButton(text="📢 Majburiy kanal obunasi", callback_data="admin:channel")],
             ])
         )
 
@@ -1902,7 +2101,24 @@ async def main():
             await call.answer("Ruxsat yo‘q", show_alert=True)
             return
         action = call.data.split(":", 1)[1]
-        if action == "broadcast":
+        if action == "channel":
+            current = one("SELECT value FROM bot_settings WHERE key='required_channel'")
+            current_value = current["value"] if current else "Sozlanmagan"
+            await call.message.answer(
+                f"📢 <b>Majburiy kanal obunasi</b>\nHozirgi kanal: <code>{escape(current_value)}</code>\n\n"
+                "Kanalning ommaviy username’ini yuboring, masalan @loveorbit_news. Bot kanalga administrator qilib qo‘shilgan bo‘lishi kerak.",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="➕ Kanalni o‘rnatish", callback_data="admin:channel_set"),
+                    InlineKeyboardButton(text="🗑 O‘chirish", callback_data="admin:channel_remove"),
+                ]])
+            )
+        elif action == "channel_set":
+            await state.set_state(AdminChannelFlow.channel)
+            await call.message.answer("Kanal username’ini yuboring: @kanal_nomi")
+        elif action == "channel_remove":
+            run("DELETE FROM bot_settings WHERE key='required_channel'")
+            await call.message.answer("✅ Majburiy obuna talabi o‘chirildi.")
+        elif action == "broadcast":
             await call.message.answer("Barcha foydalanuvchilarga yuboriladigan xabarni yuboring. Bekor qilish: /cancel")
             await state.set_state(AdminBroadcast.message)
         elif action == "backup":
@@ -2343,6 +2559,41 @@ async def main():
             await message.answer("Bu buyruq faqat administrator uchun.")
             return
         await send_admin_backup(message, bot)
+
+    @dp.message(AdminChannelFlow.channel)
+    async def admin_set_required_channel(message: Message, state: FSMContext):
+        if message.from_user.id not in ADMIN_IDS:
+            await state.clear()
+            return
+        channel = (message.text or "").strip()
+        if not channel.startswith("@") or len(channel) < 6 or " " in channel:
+            await message.answer("Iltimos, kanal username’ini @kanal_nomi ko‘rinishida yuboring.")
+            return
+        try:
+            chat = await bot.get_chat(channel)
+            bot_member = await bot.get_chat_member(chat.id, (await bot.get_me()).id)
+            if bot_member.status not in {"administrator", "creator"}:
+                await message.answer("Bot ushbu kanalda administrator emas. Avval botni administrator qiling.")
+                return
+            run("INSERT INTO bot_settings(key,value) VALUES('required_channel',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (channel,))
+            await message.answer(f"✅ Majburiy kanal o‘rnatildi: {escape(channel)}")
+            await state.clear()
+        except Exception as exc:
+            logging.exception("Required channel validation failed")
+            await message.answer("Kanalni tekshirib bo‘lmadi. Username to‘g‘riligini va bot kanalga qo‘shilganini tekshiring.")
+
+    @dp.callback_query(F.data == "referrals:list")
+    async def referrals_list(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        rows = all_rows("SELECT u.name,u.created_at FROM referrals r JOIN users u ON u.id=r.referred_id WHERE r.referrer_id=? ORDER BY r.created_at DESC LIMIT 50", (uid,))
+        labels = {"uz":"Do‘stlaringiz hali taklif havolasi orqali qo‘shilmagan.","ru":"Пока никто не присоединился по вашей ссылке.","en":"No friends have joined through your link yet."}
+        if not rows:
+            await call.message.answer(labels[lang])
+        else:
+            lines = [f"{i}. {escape(str(row['name'] or 'Yangi foydalanuvchi'))}" for i,row in enumerate(rows,1)]
+            await call.message.answer({"uz":"👥 <b>Taklif qilgan do‘stlaringiz</b>","ru":"👥 <b>Приглашённые друзья</b>","en":"👥 <b>Friends you invited</b>"}[lang] + "\n" + "\n".join(lines))
+        await call.answer()
 
     @dp.message(AdminBroadcast.message)
     async def admin_broadcast_send(message: Message, state: FSMContext):
