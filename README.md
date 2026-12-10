@@ -6,7 +6,7 @@ An 18+ Telegram dating bot built with Python, aiogram 3 and SQLite.
 
 - 18+ onboarding with explicit consent and language selection (Uzbek, Russian, English menu labels)
 - Profile with name, age, gender, preference, city, bio and optional photo
-- Button-driven main menu for discovery, matches, incoming Likes, chats, profile, filters, Premium, settings, help and profile visibility
+- Compact main menu for discovery, incoming Likes, chats and profile; matches, filters, Premium, settings and help live in a separate More page
 - Profile editing, hide/show, confirmed account deletion and personal data export from Settings (commands remain optional fallbacks)
 - Profile discovery with mutual gender preferences, age and city filters
 - Likes, mutual matches, incoming likes and bot-relayed private chat
