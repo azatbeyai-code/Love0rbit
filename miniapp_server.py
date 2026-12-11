@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from aiohttp import web
+from aiohttp import ClientSession, web
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
@@ -401,6 +401,28 @@ async def admin_report(request):
     return web.json_response({"ok":True})
 
 
+async def profile_media(request):
+    uid=request['uid']
+    target=int(request.match_info['user_id'])
+    with db() as conn:
+        row=conn.execute('SELECT photo_id FROM users WHERE id=? AND active=1 AND banned=0',(target,)).fetchone()
+        if not row or not row['photo_id']: raise web.HTTPNotFound()
+        if target!=uid and conn.execute('SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)',(uid,target,target,uid)).fetchone(): raise web.HTTPForbidden()
+        file_id=row['photo_id']
+    token=os.getenv('BOT_TOKEN','').strip()
+    if not token: raise web.HTTPServiceUnavailable()
+    async with ClientSession() as session:
+        async with session.get('https://api.telegram.org/bot'+token+'/getFile',params={'file_id':file_id},timeout=15) as response:
+            payload=await response.json()
+        if not payload.get('ok'): raise web.HTTPBadGateway(text='Telegram media unavailable')
+        file_path=payload['result']['file_path']
+        async with session.get('https://api.telegram.org/file/bot'+token+'/'+file_path,timeout=30) as response:
+            if response.status!=200: raise web.HTTPBadGateway(text='Telegram media unavailable')
+            data=await response.read()
+            content_type=response.headers.get('Content-Type','image/jpeg')
+    if len(data)>10*1024*1024: raise web.HTTPRequestEntityTooLarge(max_size=10*1024*1024,actual_size=len(data))
+    return web.Response(body=data,content_type=content_type,headers={'Cache-Control':'private, max-age=300'})
+
 async def health(request):
     return web.json_response({"ok":True,"service":"LoveOrbit Mini App API"})
 
@@ -411,6 +433,7 @@ def create_app():
     app.router.add_get("/api/me",me)
     app.router.add_post("/api/consent",consent)
     app.router.add_get("/api/discover",discover)
+    app.router.add_get("/api/media/{user_id}",profile_media)
     app.router.add_post("/api/actions/{kind:like|super-like|skip}",action)
     app.router.add_get("/api/likes",likes)
     app.router.add_get("/api/matches",matches)
