@@ -39,6 +39,19 @@ jobs:
           assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
                   "registered_at", "language_selected", "boost_until", "incognito", "moderation_status"} <= cols
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='support_tickets'")
+          assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='super_likes'")
+          assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='admin_audit'")
+          superlike_kb = main.profile_kb(1002, "uz")
+          assert any(button.callback_data == "superlike:1002" for row in superlike_kb.inline_keyboard for button in row)
+          main.run("INSERT INTO super_likes(sender,recipient,created_at) VALUES(1001,1002,?)", (now,))
+          assert main.one("SELECT sender FROM super_likes WHERE recipient=1002")["sender"] == 1001
+          try:
+              main.run("INSERT INTO super_likes(sender,recipient,created_at) VALUES(1001,1002,?)", (now,))
+              raise AssertionError("Super Like uniqueness constraint was not enforced")
+          except Exception as exc:
+              assert "UNIQUE" in str(exc).upper() or "PRIMARY KEY" in str(exc).upper()
+          main.record_admin_action(8501495238, "ci_test", 1002, "audit smoke test")
+          assert main.one("SELECT action FROM admin_audit WHERE admin_id=?", (8501495238,))["action"] == "ci_test"
 
           now = datetime.now(timezone.utc).isoformat()
           future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
