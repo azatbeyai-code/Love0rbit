@@ -418,17 +418,14 @@ def consent_keyboard(lang="uz"):
 
 
 def main_menu(lang="uz", user_id=None):
-    idx = {"uz": 0, "ru": 1, "en": 2}.get(lang, 0)
+    labels = {
+        "uz": "💗 LoveOrbit’ni ochish",
+        "ru": "💗 Открыть LoveOrbit",
+        "en": "💗 Open LoveOrbit",
+    }
     rows = []
     if WEBAPP_URL.startswith("https://"):
-        rows.append([KeyboardButton(text={"uz":"💗 LoveOrbit’ni ochish","ru":"💗 Открыть LoveOrbit","en":"💗 Open LoveOrbit"}[lang], web_app=WebAppInfo(url=WEBAPP_URL))])
-    rows.extend([
-        [KeyboardButton(text=MENU_TEXTS["browse"][idx]), KeyboardButton(text=MENU_TEXTS["likes"][idx])],
-        [KeyboardButton(text=MENU_TEXTS["chats"][idx]), KeyboardButton(text=MENU_TEXTS["profile"][idx])],
-        [KeyboardButton(text=MENU_TEXTS["other"][idx])],
-    ])
-    if user_id in ADMIN_IDS:
-        rows.append([KeyboardButton(text=MENU_TEXTS["admin"][idx])])
+        rows.append([KeyboardButton(text=labels.get(lang, labels["uz"]), web_app=WebAppInfo(url=WEBAPP_URL))])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 
@@ -771,46 +768,34 @@ async def main():
     @dp.message(CommandStart())
     async def cmd_start(message: Message, state: FSMContext):
         now = datetime.now(timezone.utc).isoformat()
-        run("INSERT OR IGNORE INTO users(id,created_at,first_seen_at,last_seen) VALUES(?,?,?,?)",
-            (message.from_user.id, now, now, now))
-        # Record one inviter per account; self-referrals and referral overwrites are rejected.
+        uid = message.from_user.id
+        lang_code = (message.from_user.language_code or "uz").lower().split("-")[0]
+        lang = lang_code if lang_code in {"uz", "ru", "en"} else "uz"
+        run("INSERT OR IGNORE INTO users(id,created_at,first_seen_at,last_seen,language,language_selected) VALUES(?,?,?,?,?,1)",
+            (uid, now, now, now, lang))
         start_parts = (message.text or "").split(maxsplit=1)
         payload = start_parts[1].strip() if len(start_parts) > 1 else ""
         if payload.startswith("ref_") and payload[4:].isdigit():
             inviter = int(payload[4:])
-            if inviter != message.from_user.id and one("SELECT id FROM users WHERE id=?", (inviter,)):
+            if inviter != uid and one("SELECT id FROM users WHERE id=?", (inviter,)):
                 run("INSERT OR IGNORE INTO referrals(referred_id,referrer_id,created_at) VALUES(?,?,?)",
-                    (message.from_user.id, inviter, now))
-        u = one("SELECT * FROM users WHERE id=?", (message.from_user.id,))
-        if u and u["banned"]:
-            await message.answer(tr(get_language(message.from_user.id), "banned"))
+                    (uid, inviter, now))
+        user = one("SELECT banned FROM users WHERE id=?", (uid,))
+        if user and user["banned"]:
+            await message.answer(tr(lang, "banned"))
             return
-        if u and u["language_selected"]:
-            if await enforce_required_channel(message, message.from_user.id):
-                return
-        if u and not u["language_selected"]:
-            await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
-                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
-                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
-            ]))
+        if await enforce_required_channel(message, uid):
             return
-        if u and not u["consent_at"]:
-            lang = get_language(message.from_user.id)
-            prompts = {"uz":"Davom etish uchun foydalanish shartlari va maxfiylik qoidalariga rozilik bering.", "ru":"Примите условия использования и политику конфиденциальности.", "en":"Please accept the terms of use and privacy policy to continue."}
-            await message.answer(prompts[lang], reply_markup=consent_keyboard(lang))
-            return
-        if u:
-            run("UPDATE users SET last_seen=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), message.from_user.id))
-            lang = get_language(message.from_user.id)
-            greetings = {"uz":"💞 Love0rbit — yangi tanishuvlar shu yerdan boshlanadi!", "ru":"💞 Love0rbit — здесь начинаются новые знакомства!", "en":"💞 Love0rbit — new connections start here!"}
-            await message.answer(greetings[lang], reply_markup=main_menu(lang, message.from_user.id))
+        run("UPDATE users SET last_seen=? WHERE id=?", (now, uid))
+        if WEBAPP_URL.startswith("https://"):
+            greeting = {"uz":"💗 LoveOrbit’ga xush kelibsiz! Barcha xizmatlar Mini App ichida ishlaydi. Pastdagi tugma orqali oching.",
+                        "ru":"💗 Добро пожаловать в LoveOrbit! Все функции доступны внутри Mini App. Откройте его кнопкой ниже.",
+                        "en":"💗 Welcome to LoveOrbit! All features are inside the Mini App. Open it using the button below."}[lang]
+            await message.answer(greeting, reply_markup=main_menu(lang, uid))
         else:
-            await message.answer("Tilni tanlang / Выберите язык / Choose language:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🇺🇿 O‘zbekcha", callback_data="language:uz")],
-                [InlineKeyboardButton(text="🇷🇺 Русский", callback_data="language:ru")],
-                [InlineKeyboardButton(text="🇬🇧 English", callback_data="language:en")],
-            ]))
+            await message.answer({"uz":"💗 LoveOrbit Mini App GitHub’da tayyorlanmoqda. Hosting ulangach, shu yerda ochish tugmasi paydo bo‘ladi.",
+                                   "ru":"💗 LoveOrbit Mini App готовится в GitHub. Кнопка открытия появится после подключения хостинга.",
+                                   "en":"💗 LoveOrbit Mini App is being prepared on GitHub. The launch button will appear after hosting is connected."}[lang])
 
     @dp.callback_query(F.data == "consent:accept")
     async def accept_consent(call: CallbackQuery, state: FSMContext):
