@@ -16,13 +16,13 @@ DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
 MAX_AUTH_AGE = 86400
 
 
-@contextmanager
 def admin_ids():
     return {int(x) for x in os.getenv("ADMIN_IDS", "8501495238").split(",") if x.strip().isdigit()}
 
 
+@contextmanager
 def db():
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn = sqlite3.connect(os.getenv("DB_PATH", "loveorbit.sqlite3"), timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=10000")
