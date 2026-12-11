@@ -2551,7 +2551,7 @@ async def main():
     app = create_app()
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, os.getenv("WEBAPP_HOST", "0.0.0.0"), int(os.getenv("WEBAPP_PORT", "8080")))
+    site = web.TCPSite(runner, os.getenv("WEBAPP_HOST", "0.0.0.0"), int(os.getenv("WEBAPP_PORT", os.getenv("PORT", "8080"))))
     await site.start()
     logging.info("LoveOrbit Mini App web server listening on %s", os.getenv("WEBAPP_PORT", "8080"))
     try:
