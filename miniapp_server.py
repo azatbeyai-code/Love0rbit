@@ -13,12 +13,14 @@ from aiohttp import web
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "8501495238").split(",") if x.strip().isdigit()}
 MAX_AUTH_AGE = 86400
 
 
 @contextmanager
+def admin_ids():
+    return {int(x) for x in os.getenv("ADMIN_IDS", "8501495238").split(",") if x.strip().isdigit()}
+
+
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -34,14 +36,15 @@ def db():
 
 
 def verify_init_data(raw):
-    if not BOT_TOKEN or not raw:
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    if not bot_token or not raw:
         raise web.HTTPUnauthorized(text="Telegram session required")
     pairs = dict(parse_qsl(raw, keep_blank_values=True))
     received = pairs.pop("hash", None)
     if not received:
         raise web.HTTPUnauthorized(text="Invalid Telegram signature")
     check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
-    secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
     expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, received):
         raise web.HTTPUnauthorized(text="Invalid Telegram signature")
@@ -93,7 +96,7 @@ async def me(request):
                          (uid, name, now, now, now, now, (tg.get("language_code") or "uz")[:2]))
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "is_admin": uid in ADMIN_IDS})
+        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "is_admin": uid in admin_ids()})
 
 
 async def discover(request):
