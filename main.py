@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS users (
  search_city TEXT NOT NULL DEFAULT '',
  banned INTEGER NOT NULL DEFAULT 0,
  banned_reason TEXT NOT NULL DEFAULT '',
+ banned_previous_active INTEGER,
  language TEXT NOT NULL DEFAULT 'uz', consent_at TEXT,
  premium_until TEXT, boost_until TEXT, last_seen TEXT,
  first_seen_at TEXT, registered_at TEXT,
@@ -147,6 +148,7 @@ for column, definition in (
     ("search_city", "TEXT NOT NULL DEFAULT ''"),
     ("banned", "INTEGER NOT NULL DEFAULT 0"),
     ("banned_reason", "TEXT NOT NULL DEFAULT ''"),
+    ("banned_previous_active", "INTEGER"),
     ("language", "TEXT NOT NULL DEFAULT 'uz'"),
     ("consent_at", "TEXT"),
     ("premium_until", "TEXT"),
@@ -445,6 +447,7 @@ class ProfileEdit(StatesGroup):
 
 class AdminBroadcast(StatesGroup):
     message = State()
+    confirm = State()
 
 
 class AdminChannelFlow(StatesGroup):
@@ -518,14 +521,17 @@ async def start_registration(message: Message, state: FSMContext, user_id: int |
 
 def find_next_candidate(user_id: int):
     me = one("SELECT * FROM users WHERE id=?", (user_id,))
-    if not me:
+    if (not me or me["banned"] or not me["consent_at"] or me["age"] is None
+            or me["age"] < 18 or me["moderation_status"] != "approved"):
         return None
     now = datetime.now(timezone.utc).isoformat()
     return one("""
       SELECT u.* FROM users u
       WHERE u.id != ? AND u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age >= 18
       AND u.age BETWEEN ? AND ?
+      AND ? BETWEEN u.min_age AND u.max_age
       AND (?='' OR lower(u.city)=lower(?))
+      AND (u.search_city='' OR lower(u.search_city)=lower(?))
       AND u.gender = CASE WHEN ?='all' THEN u.gender ELSE ? END
       AND (u.incognito=0 OR u.premium_until IS NULL OR u.premium_until <= ?)
       AND ( ?='all' OR u.looking_for IN (?, 'all') )
@@ -533,8 +539,8 @@ def find_next_candidate(user_id: int):
       AND NOT EXISTS (SELECT 1 FROM skips s WHERE s.skipper=? AND s.skipped=u.id)
       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
       ORDER BY CASE WHEN u.boost_until IS NOT NULL AND u.boost_until > ? THEN 0 ELSE 1 END, RANDOM() LIMIT 1
-    """, (user_id, me["min_age"], me["max_age"], me["search_city"], me["search_city"],
-          me["looking_for"], me["looking_for"], now, me["gender"], me["gender"],
+    """, (user_id, me["min_age"], me["max_age"], me["age"], me["search_city"], me["search_city"],
+          me["city"], me["looking_for"], me["looking_for"], now, me["gender"], me["gender"],
           user_id, user_id, user_id, user_id, now))
 
 
@@ -548,6 +554,9 @@ async def show_next(message: Message, user_id: int):
         return
     if not me["consent_at"]:
         await message.answer(tr(get_language(message.from_user.id), "consent_required"))
+        return
+    if me["moderation_status"] != "approved":
+        await message.answer(tr(get_language(user_id), "profile_pending_blocked"))
         return
     candidate = find_next_candidate(user_id)
     if not candidate:
@@ -1286,8 +1295,12 @@ async def main():
             if used >= 20:
                 await call.answer(tr(get_language(uid), "like_daily_limit"), show_alert=True)
                 return
-        run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
-            (uid, target, datetime.now(timezone.utc).isoformat()))
+        inserted = run("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)",
+                       (uid, target, datetime.now(timezone.utc).isoformat()))
+        if inserted.rowcount == 0:
+            await call.answer("Bu profilga Like avval yuborilgan.")
+            await show_next(call.message, uid)
+            return
         await call.answer(tr(get_language(uid), "like_sent"))
         mutual = one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid))
         if mutual:
@@ -1872,6 +1885,34 @@ async def main():
             await call.message.answer("💞 <b>LoveOrbit</b>\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))
             await call.answer()
             return
+        if action == "broadcast_cancel":
+            await state.clear()
+            await call.answer("Tarqatish bekor qilindi.", show_alert=True)
+            return
+        elif action == "broadcast_send":
+            if await state.get_state() != AdminBroadcast.confirm.state:
+                await call.answer("Tasdiqlash sessiyasi topilmadi.", show_alert=True)
+                return
+            data = await state.get_data()
+            source_chat = data.get("broadcast_chat_id")
+            source_message = data.get("broadcast_message_id")
+            if not source_chat or not source_message:
+                await state.clear()
+                await call.answer("Xabar nusxasi topilmadi. Qayta urinib ko‘ring.", show_alert=True)
+                return
+            recipients = all_rows("SELECT id FROM users WHERE banned=0 AND consent_at IS NOT NULL")
+            sent = failed = 0
+            for row in recipients:
+                try:
+                    await bot.copy_message(row["id"], source_chat, source_message)
+                    sent += 1
+                except Exception:
+                    failed += 1
+                await asyncio.sleep(0.05)
+            await state.clear()
+            await call.answer("Tarqatish yakunlandi.")
+            await call.message.answer(f"📣 Tarqatish yakunlandi. Yuborildi: {sent}; yetkazilmadi: {failed}.")
+            return
         if action == "channel":
             current = one("SELECT value FROM bot_settings WHERE key='required_channel'")
             current_value = current["value"] if current else "Sozlanmagan"
@@ -1949,7 +1990,8 @@ async def main():
                 logging.exception("Could not notify user %s about profile rejection", target)
             await call.message.answer(f"Anketa {target} rad etildi. Foydalanuvchi tahrirlab qayta yuborishi mumkin.")
         elif action == "premium":
-            rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL ORDER BY premium_until DESC LIMIT 20")
+            now = datetime.now(timezone.utc).isoformat()
+            rows = all_rows("SELECT id,name,premium_until FROM users WHERE premium_until IS NOT NULL AND premium_until>? ORDER BY premium_until DESC LIMIT 20", (now,))
             if not rows:
                 await call.message.answer("Premium obunachilar topilmadi.")
             for row in rows:
@@ -2032,12 +2074,16 @@ async def main():
             pending_profiles = one("SELECT COUNT(*) n FROM users WHERE moderation_status='pending' AND banned=0")["n"]
             matches_count = one("SELECT COUNT(*) n FROM likes a JOIN likes b ON a.liker=b.liked AND a.liked=b.liker WHERE a.liker<a.liked")["n"]
             today = datetime.now(timezone.utc).date().isoformat()
+            now = datetime.now(timezone.utc).isoformat()
             new_today = one("SELECT COUNT(*) n FROM users WHERE substr(first_seen_at,1,10)=?", (today,))["n"]
             registered_today = one("SELECT COUNT(*) n FROM users WHERE substr(registered_at,1,10)=?", (today,))["n"]
+            premium_active = one("SELECT COUNT(*) n FROM users WHERE premium_until>?", (now,))["n"]
+            stars_revenue = one("SELECT COALESCE(SUM(amount),0) n FROM payments WHERE currency='XTR'")["n"]
             await call.message.answer(
                 f"📊 <b>LoveOrbit statistikasi</b>\nJami kirganlar: {total}\nFaol profillar: {active}\n"
                 f"Bugun yangi kirganlar: {new_today}\nBugun ro‘yxatdan o‘tganlar: {registered_today}\n"
-                f"Tekshiruvdagi anketalar: {pending_profiles}\nO‘zaro matchlar: {matches_count}"
+                f"Tekshiruvdagi anketalar: {pending_profiles}\nO‘zaro matchlar: {matches_count}\n"
+                f"👑 Faol Premium: {premium_active}\n⭐ Jami tushum: {stars_revenue} Stars"
             )
         elif action == "users":
             rows = all_rows("SELECT id,name,age,city,first_seen_at,registered_at,banned FROM users ORDER BY first_seen_at DESC LIMIT 20")
@@ -2080,11 +2126,35 @@ async def main():
                 )
         elif action.startswith("ban:"):
             target = int(action.split(":", 1)[1])
-            run("UPDATE users SET banned=1,active=0,banned_reason='Moderator decision' WHERE id=?", (target,))
+            if target in ADMIN_IDS or target == call.from_user.id:
+                await call.answer("Administrator akkauntini bloklash mumkin emas.", show_alert=True)
+                return
+            target_row = one("SELECT id FROM users WHERE id=?", (target,))
+            if not target_row:
+                await call.answer("Foydalanuvchi topilmadi.", show_alert=True)
+                return
+            run("UPDATE users SET banned_previous_active=CASE WHEN banned=0 THEN active ELSE banned_previous_active END,"
+                "banned=1,active=0,banned_reason='Moderator decision' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, "⛔ LoveOrbit akkauntingiz administrator tomonidan vaqtincha cheklab qo‘yildi.")
+            except Exception:
+                pass
             await call.message.answer(f"Akkaunt {target} cheklab qo‘yildi.")
         elif action.startswith("unban:"):
             target = int(action.split(":", 1)[1])
-            run("UPDATE users SET banned=0,active=1,banned_reason='' WHERE id=?", (target,))
+            if target in ADMIN_IDS:
+                await call.answer("Administrator akkauntiga bu amal qo‘llanmaydi.", show_alert=True)
+                return
+            target_row = one("SELECT id FROM users WHERE id=? AND banned=1", (target,))
+            if not target_row:
+                await call.answer("Bloklangan foydalanuvchi topilmadi.", show_alert=True)
+                return
+            run("UPDATE users SET banned=0,active=COALESCE(banned_previous_active,1),"
+                "banned_previous_active=NULL,banned_reason='' WHERE id=?", (target,))
+            try:
+                await bot.send_message(target, "✅ LoveOrbit akkauntingizdagi cheklov olib tashlandi.")
+            except Exception:
+                pass
             await call.message.answer(f"Akkaunt {target} qayta faollashtirildi.")
         elif action.startswith("close:"):
             report_id = int(action.split(":", 1)[1])
@@ -2318,22 +2388,33 @@ async def main():
         await call.answer()
 
     @dp.message(AdminBroadcast.message)
-    async def admin_broadcast_send(message: Message, state: FSMContext):
+    async def admin_broadcast_draft(message: Message, state: FSMContext):
         if message.from_user.id not in ADMIN_IDS:
             await state.clear()
             return
         if message.text and message.text.startswith("/"):
             return
-        recipients = all_rows("SELECT id FROM users WHERE banned=0 AND consent_at IS NOT NULL")
-        sent = failed = 0
-        for row in recipients:
-            try:
-                await bot.copy_message(row["id"], message.chat.id, message.message_id)
-                sent += 1
-            except Exception:
-                failed += 1
-        await state.clear()
-        await message.answer(f"📣 Tarqatish yakunlandi. Yuborildi: {sent}; yetkazilmadi: {failed}.")
+        await state.update_data(
+            broadcast_chat_id=message.chat.id,
+            broadcast_message_id=message.message_id,
+        )
+        await state.set_state(AdminBroadcast.confirm)
+        confirmation = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Barchaga yuborish", callback_data="admin:broadcast_send")],
+            [InlineKeyboardButton(text="✖️ Bekor qilish", callback_data="admin:broadcast_cancel")],
+        ])
+        await bot.copy_message(
+            chat_id=message.chat.id,
+            from_chat_id=message.chat.id,
+            message_id=message.message_id,
+            reply_markup=confirmation,
+        )
+        await message.answer("👆 Xabar nusxasini tekshiring. Faqat tasdiqlash tugmasini bossangiz tarqatiladi.")
+
+    @dp.message(AdminBroadcast.confirm)
+    async def admin_broadcast_wait_confirmation(message: Message):
+        if message.from_user.id in ADMIN_IDS:
+            await message.answer("Xabar tarqatishga tayyor. Yuqoridagi ✅ tasdiqlash yoki ✖️ bekor qilish tugmasini bosing.")
 
     @dp.message()
     async def fallback(message: Message):
