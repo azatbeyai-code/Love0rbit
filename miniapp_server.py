@@ -155,7 +155,7 @@ async def action(request):
         raise web.HTTPBadRequest(text="Invalid target")
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with db() as conn:
-        target_row = conn.execute("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved'", (target,)).fetchone()
+        target_row = conn.execute("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND consent_at IS NOT NULL AND moderation_status='approved'", (target,)).fetchone()
         if not target_row:
             raise web.HTTPNotFound(text="Profile not found")
         blocked = conn.execute("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid,target,target,uid)).fetchone()
@@ -347,11 +347,11 @@ async def safety_action(request):
 
 async def admin_overview(request):
     uid=request["uid"]
-    if uid not in ADMIN_IDS: raise web.HTTPForbidden(text="Admin only")
+    if uid not in admin_ids(): raise web.HTTPForbidden(text="Admin only")
     with db() as conn:
         counts={name:conn.execute(query).fetchone()[0] for name,query in {
           "users":"SELECT COUNT(*) FROM users","active":"SELECT COUNT(*) FROM users WHERE active=1 AND banned=0",
-          "reports":"SELECT COUNT(*) FROM reports WHERE status='open'","matches":"SELECT COUNT(*) FROM likes a JOIN likes b ON b.liker=a.liked AND b.liked=a.liker"
+          "reports":"SELECT COUNT(*) FROM reports WHERE status='open'","matches":"SELECT COUNT(*) FROM likes a JOIN likes b ON b.liker=a.liked AND b.liked=a.liker WHERE a.liker<a.liked"
         }.items()}
         pending=[dict(r) for r in conn.execute("""SELECT id,reporter,reported,reason,created_at FROM reports WHERE status='open' ORDER BY created_at DESC LIMIT 100""")]
         return web.json_response({"stats":counts,"reports":pending})
