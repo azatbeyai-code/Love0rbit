@@ -145,7 +145,9 @@ async def me(request):
             row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         conn.execute("UPDATE users SET last_seen=? WHERE id=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), uid))
         photo = conn.execute("SELECT 1 FROM user_photos WHERE user_id=?", (uid,)).fetchone()
-        data=profile(row)\n        if photo and not data.get("photo_id"): data["photo_id"]="uploaded"\n        return web.json_response({"user": data, "has_consent": bool(row["consent_at"]), "has_photo": bool(photo) or bool(row["photo_id"]), "is_admin": uid in admin_ids()})
+        data=profile(row)
+        if photo and not data.get("photo_id"): data["photo_id"]="uploaded"
+        return web.json_response({"user": data, "has_consent": bool(row["consent_at"]), "has_photo": bool(photo) or bool(row["photo_id"]), "is_admin": uid in admin_ids()})
 
 
 async def discover(request):
