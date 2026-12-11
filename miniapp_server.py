@@ -61,8 +61,32 @@ def verify_init_data(raw):
 
 
 @web.middleware
+async def cors_middleware(request, handler):
+    allowed = {
+        "https://azatbeyai-code.github.io",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    }
+    origin = request.headers.get("Origin", "")
+    if request.method == "OPTIONS":
+        response = web.Response(status=204)
+    else:
+        try:
+            response = await handler(request)
+        except web.HTTPException as exc:
+            response = exc
+    if origin in allowed:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Methods"] = "GET,POST,PATCH,OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type,X-Telegram-Init-Data"
+        response.headers["Access-Control-Max-Age"] = "86400"
+    return response
+
+
+@web.middleware
 async def telegram_auth(request, handler):
-    if request.path.startswith("/api/"):
+    if request.path.startswith("/api/") and request.method != "OPTIONS":
         uid, tg_user = verify_init_data(request.headers.get("X-Telegram-Init-Data", ""))
         request["uid"], request["tg_user"] = uid, tg_user
     return await handler(request)
@@ -429,7 +453,7 @@ async def health(request):
 
 
 def create_app():
-    app=web.Application(middlewares=[telegram_auth],client_max_size=1024*1024)
+    app=web.Application(middlewares=[cors_middleware, telegram_auth],client_max_size=1024*1024)
     app.router.add_get("/health",health)
     app.router.add_get("/api/me",me)
     app.router.add_post("/api/consent",consent)
