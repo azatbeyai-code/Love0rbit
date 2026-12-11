@@ -502,13 +502,60 @@ def profile_kb(uid, lang="uz"):
     ]])
 
 
-async def send_profile(target, u, with_actions=True, lang="uz"):
+def profile_manage_keyboard(u, lang, referrals_count, invite_url=""):
+    labels = {
+        "uz": {
+            "name":"✏️ Ism", "age":"🎂 Yosh", "gender":"⚧ Jins",
+            "looking":"💞 Juft tanlash", "city":"📍 Shahar", "bio":"📝 Bio",
+            "photo":"🖼 Surat", "friends":f"👥 Do‘stlar · {referrals_count}",
+            "invite":"📨 Taklif qilish", "hide":"🙈 Profilni yashirish",
+            "show":"👁 Profilni ko‘rsatish", "delete":"🗑 Profilni o‘chirish",
+        },
+        "ru": {
+            "name":"✏️ Имя", "age":"🎂 Возраст", "gender":"⚧ Пол",
+            "looking":"💞 Кого ищете", "city":"📍 Город", "bio":"📝 О себе",
+            "photo":"🖼 Фото", "friends":f"👥 Друзья · {referrals_count}",
+            "invite":"📨 Пригласить", "hide":"🙈 Скрыть анкету",
+            "show":"👁 Показать анкету", "delete":"🗑 Удалить анкету",
+        },
+        "en": {
+            "name":"✏️ Name", "age":"🎂 Age", "gender":"⚧ Gender",
+            "looking":"💞 Looking for", "city":"📍 City", "bio":"📝 Bio",
+            "photo":"🖼 Photo", "friends":f"👥 Friends · {referrals_count}",
+            "invite":"📨 Invite", "hide":"🙈 Hide profile",
+            "show":"👁 Show profile", "delete":"🗑 Delete profile",
+        },
+    }[lang]
+    rows = [
+        [InlineKeyboardButton(text=labels["name"], callback_data="profile_edit:name"),
+         InlineKeyboardButton(text=labels["age"], callback_data="profile_edit:age")],
+        [InlineKeyboardButton(text=labels["gender"], callback_data="profile_edit:gender"),
+         InlineKeyboardButton(text=labels["looking"], callback_data="profile_edit:looking_for")],
+        [InlineKeyboardButton(text=labels["city"], callback_data="profile_edit:city"),
+         InlineKeyboardButton(text=labels["bio"], callback_data="profile_edit:bio")],
+        [InlineKeyboardButton(text=labels["photo"], callback_data="profile_edit:photo")],
+        [InlineKeyboardButton(text=labels["friends"], callback_data="referrals:list")],
+    ]
+    if invite_url:
+        share_text = {"uz":"LoveOrbit tanishuv botiga qo‘shiling!","ru":"Присоединяйтесь к LoveOrbit!","en":"Join LoveOrbit!"}[lang]
+        rows.append([InlineKeyboardButton(
+            text=labels["invite"],
+            url=f"https://t.me/share/url?url={quote(invite_url, safe='')}&text={quote(share_text)}"
+        )])
+    rows.append([InlineKeyboardButton(
+        text=labels["hide"] if u["active"] else labels["show"],
+        callback_data="profile:hide" if u["active"] else "profile:show"
+    )])
+    rows.append([InlineKeyboardButton(text=labels["delete"], callback_data="profile:delete")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def send_profile(target, u, with_actions=True, lang="uz", reply_markup=None):
     caption = profile_text(u, lang)
-    markup = profile_kb(u["id"], lang) if with_actions else None
+    markup = reply_markup if reply_markup is not None else (profile_kb(u["id"], lang) if with_actions else None)
     if u["photo_id"]:
-        await target.answer_photo(u["photo_id"], caption=caption, reply_markup=markup)
-    else:
-        await target.answer(caption, reply_markup=markup)
+        return await target.answer_photo(u["photo_id"], caption=caption, reply_markup=markup)
+    return await target.answer(caption, reply_markup=markup)
 
 
 async def start_registration(message: Message, state: FSMContext, user_id: int | None = None):
@@ -1474,43 +1521,25 @@ async def main():
         if not u:
             await start_registration(message, state)
             return
-        await send_profile(message, u, with_actions=False, lang=lang)
-        visibility = bool(u["active"])
-        profile_actions = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=({"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"} if visibility else {"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"})[lang], callback_data=("profile:hide" if visibility else "profile:show"))],
-            [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")],
-        ])
-        await message.answer({"uz":"Profil boshqaruvi:","ru":"Управление анкетой:","en":"Profile controls:"}[lang], reply_markup=profile_actions)
         referrals_count = one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", (uid,))["n"]
         try:
             me = await bot.get_me()
             invite_url = f"https://t.me/{me.username}?start=ref_{uid}"
         except Exception:
             invite_url = ""
-        invite_text = {"uz":f"👥 Do‘stlaringiz: {referrals_count} ta","ru":f"👥 Приглашено друзей: {referrals_count}","en":f"👥 Friends invited: {referrals_count}"}[lang]
-        invite_rows = [[InlineKeyboardButton(text={"uz":"👥 Do‘stlarim","ru":"👥 Мои друзья","en":"👥 My friends"}[lang], callback_data="referrals:list")]]
-        if invite_url:
-            share_text = {"uz":"LoveOrbit tanishuv botiga qo‘shiling!","ru":"Присоединяйтесь к LoveOrbit!","en":"Join LoveOrbit!"}[lang]
-            invite_rows.append([InlineKeyboardButton(text={"uz":"📨 Do‘stni taklif qilish","ru":"📨 Пригласить друга","en":"📨 Invite a friend"}[lang], url=f"https://t.me/share/url?url={quote(invite_url, safe='')}&text={quote(share_text)}")])
-        await message.answer(invite_text, reply_markup=InlineKeyboardMarkup(inline_keyboard=invite_rows))
         status_key = {
             "approved": "profile_review_approved_label",
             "pending": "profile_review_pending_label",
             "rejected": "profile_review_rejected_label",
         }.get(u["moderation_status"], "profile_review_pending_label")
-        await message.answer(tr(lang, "profile_review_status", status=tr(lang, status_key)))
-        await message.answer(
-            tr(lang, "profile_edit_title"),
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text=tr(lang, "edit_name_button"), callback_data="profile_edit:name"),
-                 InlineKeyboardButton(text=tr(lang, "edit_age_button"), callback_data="profile_edit:age")],
-                [InlineKeyboardButton(text=tr(lang, "edit_gender_button"), callback_data="profile_edit:gender"),
-                 InlineKeyboardButton(text=tr(lang, "edit_preference_button"), callback_data="profile_edit:looking_for")],
-                [InlineKeyboardButton(text=tr(lang, "edit_city_button"), callback_data="profile_edit:city"),
-                 InlineKeyboardButton(text=tr(lang, "edit_bio_button"), callback_data="profile_edit:bio")],
-                [InlineKeyboardButton(text=tr(lang, "edit_photo_button"), callback_data="profile_edit:photo")],
-            ])
-        )
+        status_line = tr(lang, "profile_review_status", status=tr(lang, status_key))
+        status_line = status_line.replace("<b>", "").replace("</b>", "")
+        profile_caption = profile_text(u, lang) + "\n\n" + status_line
+        markup = profile_manage_keyboard(u, lang, referrals_count, invite_url)
+        if u["photo_id"]:
+            await message.answer_photo(u["photo_id"], caption=profile_caption, reply_markup=markup)
+        else:
+            await message.answer(profile_caption, reply_markup=markup)
 
     @dp.callback_query(F.data.startswith("profile_edit:"))
     async def profile_edit_start(call: CallbackQuery, state: FSMContext):
@@ -1650,10 +1679,14 @@ async def main():
         lang = get_language(uid)
         run("UPDATE users SET active=0 WHERE id=? AND banned=0", (uid,))
         await call.answer(tr(lang, "profile_hidden"), show_alert=True)
-        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text={"uz":"👁 Profilni ko‘rsatish","ru":"👁 Показать анкету","en":"👁 Show profile"}[lang], callback_data="profile:show")
-        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
-        await call.message.answer(tr(lang, "profile_hidden"))
+        fresh = one("SELECT * FROM users WHERE id=?", (uid,))
+        count = one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", (uid,))["n"]
+        try:
+            me = await bot.get_me()
+            invite_url = f"https://t.me/{me.username}?start=ref_{uid}"
+        except Exception:
+            invite_url = ""
+        await call.message.edit_reply_markup(reply_markup=profile_manage_keyboard(fresh, lang, count, invite_url))
 
     @dp.callback_query(F.data == "profile:show")
     async def show_profile_callback(call: CallbackQuery):
@@ -1668,10 +1701,14 @@ async def main():
             return
         run("UPDATE users SET active=1 WHERE id=?", (uid,))
         await call.answer(tr(lang, "profile_shown"), show_alert=True)
-        await call.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text={"uz":"🙈 Profilni yashirish","ru":"🙈 Скрыть анкету","en":"🙈 Hide profile"}[lang], callback_data="profile:hide")
-        ], [InlineKeyboardButton(text={"uz":"🗑 Profilni o‘chirish","ru":"🗑 Удалить анкету","en":"🗑 Delete profile"}[lang], callback_data="profile:delete")]]))
-        await call.message.answer(tr(lang, "profile_shown"))
+        fresh = one("SELECT * FROM users WHERE id=?", (uid,))
+        count = one("SELECT COUNT(*) n FROM referrals WHERE referrer_id=?", (uid,))["n"]
+        try:
+            me = await bot.get_me()
+            invite_url = f"https://t.me/{me.username}?start=ref_{uid}"
+        except Exception:
+            invite_url = ""
+        await call.message.edit_reply_markup(reply_markup=profile_manage_keyboard(fresh, lang, count, invite_url))
 
     @dp.message(Command("show"))
     @dp.message(F.text.in_(MENU_TEXTS["show"]))
