@@ -2,7 +2,7 @@ name: Deploy LoveOrbit Mini App to GitHub Pages
 
 on:
   push:
-    branches: [feature/telegram-mini-app-shell]
+    branches: [main]
     paths:
       - "miniapp/**"
       - ".github/workflows/pages.yml"
