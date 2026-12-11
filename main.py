@@ -18,7 +18,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import (
     Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton,
-    InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, BufferedInputFile
+    InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, BufferedInputFile,
+    WebAppInfo, MenuButtonWebApp
 )
 from dotenv import load_dotenv
 from i18n import tr, gender_choices, preference_choices, gender_from_label, preference_from_label
@@ -29,6 +30,7 @@ DB_PATH = os.getenv("DB_PATH", "loveorbit.sqlite3")
 PREMIUM_PRICE_STARS = max(1, int(os.getenv("PREMIUM_PRICE_STARS", "100")))
 PREMIUM_DAYS = max(1, int(os.getenv("PREMIUM_DAYS", "30")))
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").lstrip("@")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 PRIVACY_URL = os.getenv("PRIVACY_URL") or "https://raw.githubusercontent.com/azatbeyai-code/Love0rbit/main/PRIVACY.md"
 TERMS_URL = os.getenv("TERMS_URL") or "https://raw.githubusercontent.com/azatbeyai-code/Love0rbit/main/TERMS.md"
 ADMIN_IDS = {int(x) for x in (os.getenv("ADMIN_IDS") or "8501495238").split(",") if x.strip().isdigit()}
@@ -415,11 +417,14 @@ def consent_keyboard(lang="uz"):
 
 def main_menu(lang="uz", user_id=None):
     idx = {"uz": 0, "ru": 1, "en": 2}.get(lang, 0)
-    rows = [
+    rows = []
+    if WEBAPP_URL.startswith("https://"):
+        rows.append([KeyboardButton(text={"uz":"💗 LoveOrbit’ni ochish","ru":"💗 Открыть LoveOrbit","en":"💗 Open LoveOrbit"}[lang], web_app=WebAppInfo(url=WEBAPP_URL))])
+    rows.extend([
         [KeyboardButton(text=MENU_TEXTS["browse"][idx]), KeyboardButton(text=MENU_TEXTS["likes"][idx])],
         [KeyboardButton(text=MENU_TEXTS["chats"][idx]), KeyboardButton(text=MENU_TEXTS["profile"][idx])],
         [KeyboardButton(text=MENU_TEXTS["other"][idx])],
-    ]
+    ])
     if user_id in ADMIN_IDS:
         rows.append([KeyboardButton(text=MENU_TEXTS["admin"][idx])])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
@@ -661,6 +666,14 @@ async def show_matches(message: Message, user_id: int):
 async def main():
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=SQLiteFSMStorage())
+    if WEBAPP_URL.startswith("https://"):
+        try:
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="LoveOrbit", web_app=WebAppInfo(url=WEBAPP_URL)))
+            logging.info("LoveOrbit Mini App menu button configured.")
+        except Exception:
+            logging.exception("Could not configure Telegram Mini App menu button")
+    else:
+        logging.warning("WEBAPP_URL is not configured; Mini App launch button is disabled.")
 
     async def required_channel_middleware(handler, event, data):
         user = getattr(event, "from_user", None)
