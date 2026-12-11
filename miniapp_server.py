@@ -193,7 +193,7 @@ async def matches(request):
         rows=conn.execute("""SELECT u.id,u.name,u.age,u.city,u.photo_id
           FROM likes a JOIN likes b ON b.liker=a.liked AND b.liked=a.liker
           JOIN users u ON u.id=a.liked
-          WHERE a.liker=? AND u.banned=0 AND u.active=1 ORDER BY b.created_at DESC LIMIT 100""",(uid,)).fetchall()
+          WHERE a.liker=? AND u.banned=0 AND u.active=1 AND u.consent_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?)) ORDER BY b.created_at DESC LIMIT 100""",(uid,uid,uid)).fetchall()
         return web.json_response({"profiles":[dict(r) for r in rows]})
 
 
@@ -204,7 +204,7 @@ async def chats(request):
           (SELECT body FROM miniapp_messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 1) last_message,
           (SELECT created_at FROM miniapp_messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 1) last_at
           FROM likes a JOIN likes b ON b.liker=a.liked AND b.liked=a.liker
-          JOIN users u ON u.id=a.liked WHERE a.liker=? ORDER BY last_at DESC""",(uid,uid,uid,uid,uid)).fetchall()
+          JOIN users u ON u.id=a.liked WHERE a.liker=? AND u.consent_at IS NOT NULL AND u.banned=0 AND u.active=1 AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?)) ORDER BY last_at DESC""",(uid,uid,uid,uid,uid,uid,uid)).fetchall()
         return web.json_response({"chats":[dict(r) for r in rows]})
 
 
@@ -390,7 +390,7 @@ async def admin_update_user(request):
 
 async def admin_report(request):
     uid=request["uid"]
-    if uid not in ADMIN_IDS: raise web.HTTPForbidden(text="Admin only")
+    if uid not in admin_ids(): raise web.HTTPForbidden(text="Admin only")
     rid=int(request.match_info["report_id"])
     data=await request.json()
     status=data.get("status","reviewed")
