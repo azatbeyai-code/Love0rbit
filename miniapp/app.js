@@ -1,4 +1,4 @@
-window.addEventListener("unhandledrejection",function(e){const c=document.getElementById("content");if(c)c.innerHTML="<div class=empty-state><p>Ilova xatosi: "+String(e.reason?.message||e.reason||"Noma’lum xato").replace(/[<>&]/g,"")+"</p><button class=primary onclick=location.reload()>Qayta yuklash</button></div>"});
+window.addEventListener("unhandledrejection",function(e){const c=document.getElementById("content");if(!c)return;const box=document.createElement("div");box.className="empty-state";const p=document.createElement("p");p.textContent="Ilova xatosi: "+String(e.reason&&e.reason.message?e.reason.message:e.reason||"Noma’lum xato");const b=document.createElement("button");b.className="primary";b.textContent="Qayta yuklash";b.onclick=function(){location.reload()};box.append(p,b);c.replaceChildren(box)});
 const API_BASE=(window.LOVEORBIT_API_BASE||"https://love0rbit.fadehost.app").replace(/\/+$/,"");
 const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();tg?.setHeaderColor?.("#fff7fa");tg?.setBackgroundColor?.("#fff7fa");
 const words={
