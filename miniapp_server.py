@@ -29,6 +29,10 @@ def db():
     conn.execute("PRAGMA busy_timeout=10000")
     conn.execute("""CREATE TABLE IF NOT EXISTS miniapp_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_miniapp_messages_pair ON miniapp_messages(sender_id,recipient_id,id)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS user_photos (user_id INTEGER PRIMARY KEY, data BLOB NOT NULL, mime TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, caption TEXT NOT NULL DEFAULT '', image BLOB NOT NULL, mime TEXT NOT NULL, created_at TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS post_likes (post_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(post_id,user_id))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS post_comments (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, user_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)""")
     try:
         yield conn
         conn.commit()
@@ -139,7 +143,9 @@ async def me(request):
                          (uid, name, now, now, now, now, (tg.get("language_code") or "uz")[:2]))
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "is_admin": uid in admin_ids()})
+        conn.execute("UPDATE users SET last_seen=? WHERE id=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), uid))
+        photo = conn.execute("SELECT 1 FROM user_photos WHERE user_id=?", (uid,)).fetchone()
+        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "has_photo": bool(photo) or bool(row["photo_id"]), "is_admin": uid in admin_ids()})
 
 
 async def discover(request):
@@ -426,11 +432,32 @@ async def admin_report(request):
     return web.json_response({"ok":True})
 
 
+async def upload_profile_photo(request):
+    uid=request["uid"]
+    reader=await request.multipart()
+    field=await reader.next()
+    if not field or field.name!="photo":
+        raise web.HTTPBadRequest(text="Profile photo is required")
+    mime=field.headers.get("Content-Type","")
+    if mime not in ("image/jpeg","image/png","image/webp"):
+        raise web.HTTPBadRequest(text="Only JPG, PNG or WEBP images are allowed")
+    data=await field.read(decode=False)
+    if not data or len(data)>8*1024*1024:
+        raise web.HTTPRequestEntityTooLarge(max_size=8*1024*1024,actual_size=len(data))
+    now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+    with db() as conn:
+        conn.execute("INSERT INTO user_photos(user_id,data,mime,updated_at) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data,mime=excluded.mime,updated_at=excluded.updated_at",(uid,data,mime,now))
+        conn.commit()
+    return web.json_response({"ok":True})
+
 async def profile_media(request):
     uid=request['uid']
     target=int(request.match_info['user_id'])
     with db() as conn:
         row=conn.execute('SELECT photo_id FROM users WHERE id=? AND active=1 AND banned=0',(target,)).fetchone()
+        stored=conn.execute('SELECT data,mime FROM user_photos WHERE user_id=?',(target,)).fetchone()
+        if stored:
+            return web.Response(body=stored["data"],content_type=stored["mime"],headers={'Cache-Control':'private, max-age=60'})
         if not row or not row['photo_id']: raise web.HTTPNotFound()
         if target!=uid and conn.execute('SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)',(uid,target,target,uid)).fetchone(): raise web.HTTPForbidden()
         file_id=row['photo_id']
@@ -452,13 +479,90 @@ async def health(request):
     return web.json_response({"ok":True,"service":"LoveOrbit Mini App API"})
 
 
+async def create_post(request):
+    uid=request["uid"]
+    reader=await request.multipart()
+    image_field=None
+    caption=""
+    while True:
+        field=await reader.next()
+        if field is None: break
+        if field.name=="caption":
+            caption=(await field.text()).strip()[:500]
+        elif field.name=="image":
+            image_field=field
+            mime=field.headers.get("Content-Type","")
+            if mime not in ("image/jpeg","image/png","image/webp"):
+                raise web.HTTPBadRequest(text="Only JPG, PNG or WEBP images are allowed")
+            image=await field.read(decode=False)
+    if image_field is None or not image or len(image)>8*1024*1024:
+        raise web.HTTPBadRequest(text="Choose an image up to 8 MB")
+    now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+    with db() as conn:
+        cur=conn.execute("INSERT INTO posts(user_id,caption,image,mime,created_at) VALUES(?,?,?,?,?)",(uid,caption,image,mime,now))
+        conn.commit()
+        return web.json_response({"ok":True,"id":cur.lastrowid},status=201)
+
+async def list_posts(request):
+    uid=request["uid"]
+    with db() as conn:
+        rows=conn.execute("""SELECT p.id,p.user_id,p.caption,p.mime,p.created_at,u.name,u.premium_until,u.last_seen,
+          EXISTS(SELECT 1 FROM post_likes l WHERE l.post_id=p.id AND l.user_id=?) liked,
+          (SELECT COUNT(*) FROM post_likes l WHERE l.post_id=p.id) like_count,
+          (SELECT COUNT(*) FROM post_comments c WHERE c.post_id=p.id) comment_count
+          FROM posts p JOIN users u ON u.id=p.user_id
+          WHERE u.active=1 AND u.banned=0 AND u.consent_at IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
+          ORDER BY p.id DESC LIMIT 50""",(uid,uid,uid)).fetchall()
+        return web.json_response({"posts":[dict(r) for r in rows]})
+
+async def post_media(request):
+    uid=request["uid"]; pid=int(request.match_info["post_id"])
+    with db() as conn:
+        row=conn.execute("""SELECT p.image,p.mime,p.user_id FROM posts p WHERE p.id=? AND NOT EXISTS
+          (SELECT 1 FROM blocks b WHERE (b.blocker=? AND b.blocked=p.user_id) OR (b.blocker=p.user_id AND b.blocked=?))""",(pid,uid,uid)).fetchone()
+        if not row: raise web.HTTPNotFound()
+        return web.Response(body=row["image"],content_type=row["mime"],headers={'Cache-Control':'private, max-age=60'})
+
+async def post_like(request):
+    uid=request["uid"]; pid=int(request.match_info["post_id"])
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM posts WHERE id=?",(pid,)).fetchone(): raise web.HTTPNotFound()
+        existing=conn.execute("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?",(pid,uid)).fetchone()
+        if existing: conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?",(pid,uid))
+        else: conn.execute("INSERT INTO post_likes(post_id,user_id,created_at) VALUES(?,?,?)",(pid,uid,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
+        count=conn.execute("SELECT COUNT(*) FROM post_likes WHERE post_id=?",(pid,)).fetchone()[0]
+        conn.commit()
+        return web.json_response({"liked":not bool(existing),"count":count})
+
+async def post_comments(request):
+    uid=request["uid"]; pid=int(request.match_info["post_id"])
+    if request.method=="POST":
+        data=await request.json(); body=str(data.get("body","")).strip()
+        if not body or len(body)>500: raise web.HTTPBadRequest(text="Comment must be 1–500 characters")
+        with db() as conn:
+            if not conn.execute("SELECT 1 FROM posts WHERE id=?",(pid,)).fetchone(): raise web.HTTPNotFound()
+            now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            conn.execute("INSERT INTO post_comments(post_id,user_id,body,created_at) VALUES(?,?,?,?)",(pid,uid,body,now)); conn.commit()
+        return web.json_response({"ok":True},status=201)
+    with db() as conn:
+        rows=conn.execute("SELECT c.id,c.body,c.created_at,u.name FROM post_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.id ASC LIMIT 100",(pid,)).fetchall()
+        return web.json_response({"comments":[dict(r) for r in rows]})
+
 def create_app():
-    app=web.Application(middlewares=[cors_middleware, telegram_auth],client_max_size=1024*1024)
+    app=web.Application(middlewares=[cors_middleware, telegram_auth],client_max_size=9*1024*1024)
     app.router.add_get("/health",health)
     app.router.add_get("/api/me",me)
     app.router.add_post("/api/consent",consent)
     app.router.add_get("/api/discover",discover)
     app.router.add_get("/api/media/{user_id}",profile_media)
+    app.router.add_post("/api/profile/photo",upload_profile_photo)
+    app.router.add_get("/api/posts",list_posts)
+    app.router.add_post("/api/posts",create_post)
+    app.router.add_get("/api/posts/{post_id}/media",post_media)
+    app.router.add_post("/api/posts/{post_id}/like",post_like)
+    app.router.add_get("/api/posts/{post_id}/comments",post_comments)
+    app.router.add_post("/api/posts/{post_id}/comments",post_comments)
     app.router.add_post("/api/actions/{kind:like|super-like|skip}",action)
     app.router.add_get("/api/likes",likes)
     app.router.add_get("/api/matches",matches)
