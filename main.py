@@ -149,6 +149,16 @@ CREATE INDEX IF NOT EXISTS idx_payments_user_created ON payments(user_id, create
 CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);
 CREATE INDEX IF NOT EXISTS idx_users_premium_until ON users(premium_until);
 CREATE INDEX IF NOT EXISTS idx_users_boost_until ON users(boost_until);
+CREATE TABLE IF NOT EXISTS super_likes (
+ sender INTEGER NOT NULL, recipient INTEGER NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(sender, recipient)
+);
+CREATE INDEX IF NOT EXISTS idx_super_likes_recipient ON super_likes(recipient, created_at);
+CREATE TABLE IF NOT EXISTS admin_audit (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER NOT NULL, action TEXT NOT NULL,
+ target_id INTEGER, details TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit(created_at);
 """)
 db.commit()
 
@@ -355,6 +365,11 @@ def message_media_info(message: Message):
     return None
 
 
+def record_admin_action(admin_id: int, action: str, target_id: int | None = None, details: str = ""):
+    run("INSERT INTO admin_audit(admin_id,action,target_id,details,created_at) VALUES(?,?,?,?,?)",
+        (admin_id, action[:80], target_id, details[:500], datetime.now(timezone.utc).isoformat()))
+
+
 def is_premium(user_id: int) -> bool:
     row = one("SELECT premium_until FROM users WHERE id=?", (user_id,))
     if not row or not row["premium_until"]:
@@ -504,9 +519,12 @@ def profile_text(u, lang="uz"):
 
 
 def profile_kb(uid, lang="uz"):
+    labels = {"uz":"⭐ Super Like", "ru":"⭐ Суперлайк", "en":"⭐ Super Like"}
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=tr(lang, "profile_like"), callback_data=f"like:{uid}"),
         InlineKeyboardButton(text=tr(lang, "profile_skip"), callback_data=f"skip:{uid}")
+    ], [
+        InlineKeyboardButton(text=labels.get(lang, labels["en"]), callback_data=f"superlike:{uid}")
     ], [
         InlineKeyboardButton(text=tr(lang, "profile_report"), callback_data=f"report:{uid}"),
         InlineKeyboardButton(text=tr(lang, "profile_block"), callback_data=f"block:{uid}")
@@ -1042,8 +1060,9 @@ async def main():
             WHERE u.active=1 AND u.banned=0 AND u.moderation_status='approved' AND u.consent_at IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE
                   (b.blocker=? AND b.blocked=u.id) OR (b.blocker=u.id AND b.blocked=?))
-            ORDER BY l.created_at DESC LIMIT 30
-        """, (uid, uid, uid))
+            ORDER BY EXISTS (SELECT 1 FROM super_likes sl WHERE sl.sender=u.id AND sl.recipient=?) DESC,
+                     l.created_at DESC LIMIT 30
+        """, (uid, uid, uid, uid))
         if not rows:
             await message.answer(tr(get_language(uid), "likes_empty"))
             return
@@ -1367,6 +1386,51 @@ async def main():
                 await bot.send_message(target, tr(get_language(target), "like_match"))
             except Exception:
                 pass
+        await show_next(call.message, uid)
+
+    @dp.callback_query(F.data.startswith("superlike:"))
+    async def super_like(call: CallbackQuery):
+        uid = call.from_user.id
+        lang = get_language(uid)
+        try:
+            target = int(call.data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            await call.answer(tr(lang, "like_invalid"), show_alert=True)
+            return
+        if not is_premium(uid):
+            await call.answer({"uz":"⭐ Super Like Premium imkoniyati. Avval Premium’ni faollashtiring.","ru":"⭐ Суперлайк доступен в Premium. Сначала подключите Premium.","en":"⭐ Super Like is a Premium feature. Activate Premium first."}[lang], show_alert=True)
+            return
+        if target == uid or not one("SELECT id FROM users WHERE id=? AND active=1 AND banned=0 AND moderation_status='approved' AND consent_at IS NOT NULL AND age>=18", (target,)):
+            await call.answer(tr(lang, "like_invalid"), show_alert=True)
+            return
+        own = one("SELECT active,moderation_status,banned FROM users WHERE id=? AND consent_at IS NOT NULL", (uid,))
+        if not own or own["banned"] or not own["active"] or own["moderation_status"] != "approved":
+            await call.answer(tr(lang, "profile_inactive"), show_alert=True)
+            return
+        if one("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid, target, target, uid)):
+            await call.answer(tr(lang, "profile_blocked"), show_alert=True)
+            return
+        if one("SELECT 1 FROM super_likes WHERE sender=? AND recipient=?", (uid, target)):
+            await call.answer({"uz":"Super Like avval yuborilgan.","ru":"Суперлайк уже отправлен.","en":"Super Like already sent."}[lang], show_alert=True)
+            return
+        if not allow_action(uid, "superlike", 5, 86400):
+            await call.answer({"uz":"Bugungi Super Like limitingiz tugadi.","ru":"Дневной лимит суперлайков исчерпан.","en":"Your daily Super Like limit is used."}[lang], show_alert=True)
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with db:
+            db.execute("INSERT INTO super_likes(sender,recipient,created_at) VALUES(?,?,?)", (uid, target, now))
+            db.execute("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)", (uid, target, now))
+        await call.answer({"uz":"⭐ Super Like yuborildi!","ru":"⭐ Суперлайк отправлен!","en":"⭐ Super Like sent!"}[lang])
+        try:
+            await bot.send_message(target, {"uz":"⭐ Sizga Super Like keldi!","ru":"⭐ Вы получили Суперлайк!","en":"⭐ You received a Super Like!"}[get_language(target)])
+        except Exception:
+            logging.info("Could not notify Super Like recipient %s", target)
+        if one("SELECT 1 FROM likes WHERE liker=? AND liked=?", (target, uid)):
+            await call.message.answer(tr(lang, "like_match"))
+            try:
+                await bot.send_message(target, tr(get_language(target), "like_match"))
+            except Exception:
+                logging.info("Could not notify match recipient %s", target)
         await show_next(call.message, uid)
 
     @dp.callback_query(F.data.startswith("skip:"))
@@ -1928,6 +1992,7 @@ async def main():
             await call.answer("Ruxsat yo‘q", show_alert=True)
             return
         action = call.data.split(":", 1)[1]
+        record_admin_action(call.from_user.id, action.split(":", 1)[0], details=action[:300])
         if action == "home":
             lang = get_language(call.from_user.id)
             await call.message.answer("💞 <b>LoveOrbit</b>\nAsosiy menyu", reply_markup=main_menu(lang, call.from_user.id))

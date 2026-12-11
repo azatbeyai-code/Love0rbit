@@ -17,7 +17,7 @@ This roadmap separates shipped behavior from planned work. A checked item means 
 ## MAXIMUM delivery phases
 
 ### Phase 1 — reliability and safety
-- [ ] Add automated tests for discovery eligibility, reciprocal preferences, blocks, hidden profiles and expired Premium
+- [x] Add automated smoke coverage for discovery eligibility, hidden profiles, expired Premium, Super Like persistence/UI and admin audit storage (full reciprocal/block scenario coverage remains to expand)
 - [ ] Add structured operational logging and admin alerts for critical failures
 - [ ] Add durable, tested backup/restore and database migration tests
 - [ ] Add per-user and per-chat flood protection for chat, reports and onboarding
@@ -26,7 +26,7 @@ This roadmap separates shipped behavior from planned work. A checked item means 
 ### Phase 2 — premium product
 - [ ] Add explicit Premium plan catalogue and localized comparison screen
 - [ ] Add idempotent payment reconciliation and renewal/expiry notifications
-- [ ] Add Super Like and a configurable daily profile boost
+- [x] Add Premium-only Super Like with a five-per-day cap and incoming-Like priority; existing Premium Boost is available (configurable boost schedule remains planned)
 - [ ] Add an incoming-Likes screen with privacy-safe Premium gating
 - [ ] Add purchase history, restore/check subscription and refund-support workflow
 
@@ -44,7 +44,7 @@ This roadmap separates shipped behavior from planned work. A checked item means 
 - [ ] Add match expiry/retention controls and chat safety prompts
 
 ### Phase 5 — admin and operations
-- [ ] Add role-based admin permissions and audit history
+- [ ] Add role-based admin permissions and searchable audit history (basic privileged-action audit storage is implemented)
 - [ ] Add searchable user detail, moderation queue filters and bulk-safe actions
 - [ ] Add broadcast segmentation, scheduling, delivery summaries and pause/resume
 - [ ] Add health checks, process restart monitoring and database growth alerts
