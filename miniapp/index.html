@@ -1,34 +1,19 @@
 <!doctype html>
 <html lang="uz">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#fff4f8"><title>LoveOrbit</title>
-  <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#fff4f8"><title>LoveOrbit</title>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="stylesheet" href="./styles.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar"><div class="brand"><span class="brand-mark">♡</span><div><b>LoveOrbit</b><small id="tagline">Yuragingizga yaqin insonlar</small></div></div><button id="langBtn" class="lang-btn" aria-label="Change language">UZ⌄</button></header>
-    <main>
-      <section class="hero"><div class="hero-copy"><span class="eyebrow" id="eyebrow">YANGI TANISHUVLAR</span><h1 id="welcome">Har bir uchrashuv<br>bir hikoya ❤️</h1><p id="subwelcome">Sizga mos insonlarni kashf eting.</p></div><div class="hero-heart">♥</div></section>
-      <section class="notice" id="notice"><span>✨</span><div><b id="noticeTitle">LoveOrbit Mini App</b><p id="noticeText">Telegram akkauntingiz orqali xavfsiz kirish.</p></div></section>
-      <section class="section-head"><div><span class="eyebrow" id="discoverEyebrow">SIZ UCHUN</span><h2 id="discoverTitle">Kashf eting</h2></div><span class="online-pill"><i></i><span id="onlineText">Yaqinlar</span></span></section>
-      <div class="empty-state"><div class="empty-art"><span>♡</span><i>✦</i><i>✧</i></div><h3 id="loadingTitle">Profilingiz tayyorlanmoqda</h3><p id="loadingText">Mini App backend API ulangach, mavjud LoveOrbit anketalaringiz shu yerda ko‘rinadi.</p></div>
-      <section class="quick-grid">
-        <button class="quick-card" data-tab="likes"><span>♡</span><b id="likesLabel">Like’lar</b><small id="likesHint">Sizni yoqtirganlar</small></button>
-        <button class="quick-card" data-tab="matches"><span>💞</span><b id="matchesLabel">Match’lar</b><small id="matchesHint">O‘zaro tanishuvlar</small></button>
-        <button class="quick-card" data-tab="chats"><span>✉</span><b id="chatsLabel">Chatlar</b><small id="chatsHint">Suhbatlaringiz</small></button>
-        <button class="quick-card" data-tab="profile"><span>☺</span><b id="profileLabel">Profil</b><small id="profileHint">Anketa va sozlamalar</small></button>
-      </section>
-    </main>
-    <nav class="bottom-nav" aria-label="Main navigation">
-      <button class="active" data-tab="discover"><span>⌕</span><small id="navDiscover">Kashf</small></button>
-      <button data-tab="likes"><span>♡</span><small id="navLikes">Like</small></button>
-      <button data-tab="matches"><span>♥</span><small id="navMatches">Match</small></button>
-      <button data-tab="chats"><span>✉</span><small id="navChats">Chat</small></button>
-      <button data-tab="profile"><span>☺</span><small id="navProfile">Profil</small></button>
-    </nav>
-  </div>
-  <script src="./app.js"></script>
-</body></html>
+<div class="app-shell">
+<header class="topbar"><div class="brand"><span class="brand-mark">♡</span><div><b>LoveOrbit</b><small id="tagline">Yuragingizga yaqin insonlar</small></div></div><button id="langBtn" class="lang-btn">UZ⌄</button></header>
+<main id="content"><div class="loading"><span class="spinner"></span><p>LoveOrbit yuklanmoqda…</p></div></main>
+<nav class="bottom-nav" aria-label="Main navigation">
+<button class="active" data-tab="discover"><span>⌕</span><small id="navDiscover">Kashf</small></button>
+<button data-tab="likes"><span>♡</span><small id="navLikes">Like</small></button>
+<button data-tab="matches"><span>♥</span><small id="navMatches">Match</small></button>
+<button data-tab="chats"><span>✉</span><small id="navChats">Chat</small></button>
+<button data-tab="profile"><span>☺</span><small id="navProfile">Profil</small></button>
+</nav></div><script src="./app.js"></script></body></html>
