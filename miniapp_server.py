@@ -80,6 +80,24 @@ def profile(row):
     return data
 
 
+def rate_allowed(conn, uid, action, limit, seconds):
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    row = conn.execute('SELECT window_start,count FROM rate_limits WHERE user_id=? AND action=?', (uid, action)).fetchone()
+    if not row:
+        conn.execute('INSERT INTO rate_limits(user_id,action,window_start,count) VALUES(?,?,?,1)', (uid, action, now))
+        return True
+    try:
+        started = time.mktime(time.strptime(row['window_start'][:19], '%Y-%m-%dT%H:%M:%S'))
+    except (ValueError, TypeError):
+        started = 0
+    if time.time() - started >= seconds:
+        conn.execute('UPDATE rate_limits SET window_start=?,count=1 WHERE user_id=? AND action=?', (now, uid, action))
+        return True
+    if row['count'] >= limit:
+        return False
+    conn.execute('UPDATE rate_limits SET count=count+1 WHERE user_id=? AND action=?', (uid, action))
+    return True
+
 def mutual(conn, a, b):
     return bool(conn.execute("SELECT 1 FROM likes WHERE liker=? AND liked=? AND EXISTS(SELECT 1 FROM likes WHERE liker=? AND liked=?)", (a,b,b,a)).fetchone())
 
@@ -142,6 +160,8 @@ async def action(request):
         blocked = conn.execute("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)", (uid,target,target,uid)).fetchone()
         if blocked:
             raise web.HTTPForbidden(text="Interaction unavailable")
+        if not rate_allowed(conn, uid, "miniapp_"+kind, 5 if kind == "super-like" else 30, 86400 if kind == "super-like" else 60):
+            raise web.HTTPTooManyRequests(text="Please wait before trying again")
         if kind in ("like", "super-like"):
             conn.execute("INSERT OR IGNORE INTO likes(liker,liked,created_at) VALUES(?,?,?)", (uid,target,now))
             if kind == "super-like":
@@ -213,6 +233,8 @@ async def send_message(request):
             raise web.HTTPForbidden(text="Chat is available after a mutual match")
         if conn.execute("SELECT 1 FROM blocks WHERE (blocker=? AND blocked=?) OR (blocker=? AND blocked=?)",(uid,other,other,uid)).fetchone():
             raise web.HTTPForbidden(text="Chat unavailable")
+        if not rate_allowed(conn,uid,"miniapp_message",20,60):
+            raise web.HTTPTooManyRequests(text="Message limit reached; wait a moment")
         now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
         cur=conn.execute("INSERT INTO miniapp_messages(sender_id,recipient_id,body,created_at) VALUES(?,?,?,?)",(uid,other,message,now))
         conn.commit()
