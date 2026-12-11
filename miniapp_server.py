@@ -85,7 +85,7 @@ async def me(request):
                          (uid, name, now, now, now, now, (tg.get("language_code") or "uz")[:2]))
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        return web.json_response({"user": profile(row), "is_admin": uid in ADMIN_IDS})
+        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "is_admin": uid in ADMIN_IDS})
 
 
 async def discover(request):
@@ -98,7 +98,7 @@ async def discover(request):
           SELECT u.id,u.name,u.age,u.gender,u.city,u.bio,u.photo_id,u.last_seen
           FROM users u
           WHERE u.id<>? AND u.active=1 AND u.banned=0 AND u.incognito=0
-            AND u.moderation_status='approved' AND u.age>=18
+            AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age>=18
             AND (u.looking_for='' OR u.looking_for=? OR ?='')
             AND u.id NOT IN (SELECT liked FROM likes WHERE liker=?)
             AND u.id NOT IN (SELECT skipped FROM skips WHERE skipper=?)
@@ -202,6 +202,18 @@ async def send_message(request):
         cur=conn.execute("INSERT INTO miniapp_messages(sender_id,recipient_id,body,created_at) VALUES(?,?,?,?)",(uid,other,message,now))
         conn.commit()
         return web.json_response({"id":cur.lastrowid,"sender_id":uid,"recipient_id":other,"body":message,"created_at":now},status=201)
+
+
+async def consent(request):
+    uid=request["uid"]
+    data=await request.json()
+    if data.get("accepted") is not True:
+        raise web.HTTPBadRequest(text="Consent is required")
+    now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+    with db() as conn:
+        conn.execute("UPDATE users SET consent_at=COALESCE(consent_at,?),language_selected=1 WHERE id=?",(now,uid))
+        conn.commit()
+    return web.json_response({"ok":True})
 
 
 async def update_profile(request):
@@ -322,6 +334,7 @@ def create_app():
     app=web.Application(middlewares=[telegram_auth],client_max_size=1024*1024)
     app.router.add_get("/health",health)
     app.router.add_get("/api/me",me)
+    app.router.add_post("/api/consent",consent)
     app.router.add_get("/api/discover",discover)
     app.router.add_post("/api/actions/{kind:like|super-like|skip}",action)
     app.router.add_get("/api/likes",likes)
