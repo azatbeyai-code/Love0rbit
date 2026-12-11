@@ -138,6 +138,17 @@ CREATE TABLE IF NOT EXISTS referrals (
  referred_id INTEGER PRIMARY KEY, referrer_id INTEGER NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id);
+-- Query-path indexes for discovery, safety checks, moderation and admin reporting.
+CREATE INDEX IF NOT EXISTS idx_users_discovery ON users(active, banned, moderation_status, age, gender);
+CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen);
+CREATE INDEX IF NOT EXISTS idx_likes_received ON likes(liked, liker);
+CREATE INDEX IF NOT EXISTS idx_skips_reverse ON skips(skipped, skipper);
+CREATE INDEX IF NOT EXISTS idx_blocks_reverse ON blocks(blocked, blocker);
+CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_payments_user_created ON payments(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);
+CREATE INDEX IF NOT EXISTS idx_users_premium_until ON users(premium_until);
+CREATE INDEX IF NOT EXISTS idx_users_boost_until ON users(boost_until);
 """)
 db.commit()
 
