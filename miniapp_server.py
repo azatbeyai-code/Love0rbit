@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -17,6 +18,7 @@ ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "8501495238").split(",") if 
 MAX_AUTH_AGE = 86400
 
 
+@contextmanager
 def db():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
@@ -24,7 +26,11 @@ def db():
     conn.execute("PRAGMA busy_timeout=10000")
     conn.execute("""CREATE TABLE IF NOT EXISTS miniapp_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_miniapp_messages_pair ON miniapp_messages(sender_id,recipient_id,id)")
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def verify_init_data(raw):
@@ -66,6 +72,8 @@ def profile(row):
         if key in data:
             data[key] = bool(data[key])
     data.pop("consent_at", None)
+    data["gender"] = {"Erkak":"male","Ayol":"female"}.get(data.get("gender"), data.get("gender"))
+    data["looking_for"] = {"Erkak":"male","Ayol":"female","all":"all"}.get(data.get("looking_for"), data.get("looking_for"))
     return data
 
 
@@ -98,14 +106,18 @@ async def discover(request):
           SELECT u.id,u.name,u.age,u.gender,u.city,u.bio,u.photo_id,u.last_seen
           FROM users u
           WHERE u.id<>? AND u.active=1 AND u.banned=0 AND u.incognito=0
-            AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age>=18
-            AND (u.looking_for='' OR u.looking_for=? OR ?='')
+            AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age BETWEEN ? AND ?
+            AND u.looking_for IN ('', ?, 'all')
+            AND (? IN ('', 'all') OR u.gender=?)
+            AND (?='' OR u.city LIKE '%' || ? || '%')
             AND u.id NOT IN (SELECT liked FROM likes WHERE liker=?)
             AND u.id NOT IN (SELECT skipped FROM skips WHERE skipper=?)
             AND u.id NOT IN (SELECT blocked FROM blocks WHERE blocker=?)
             AND u.id NOT IN (SELECT blocker FROM blocks WHERE blocked=?)
           ORDER BY COALESCE(u.last_seen,'') DESC,u.id DESC LIMIT 30
-        """, (uid, me_row["gender"], me_row["looking_for"], uid, uid, uid, uid)).fetchall()
+        """, (uid, me_row["min_age"], me_row["max_age"], me_row["gender"],
+              me_row["looking_for"], me_row["looking_for"], me_row["search_city"], me_row["search_city"],
+              uid, uid, uid, uid)).fetchall()
         return web.json_response({"profiles":[dict(r) for r in rows]})
 
 
@@ -237,6 +249,12 @@ async def update_profile(request):
             value=str(data[key]).strip().lower()
             if value not in ("male","female","all",""): raise web.HTTPBadRequest(text="Invalid preference")
             updates[key]=value
+    if "gender" in updates:
+        updates["gender"] = {"male":"Erkak","female":"Ayol"}.get(updates["gender"], updates["gender"])
+        if updates["gender"] not in ("Erkak","Ayol"): raise web.HTTPBadRequest(text="Invalid gender")
+    if "looking_for" in updates:
+        updates["looking_for"] = {"male":"Erkak","female":"Ayol","all":"all"}.get(updates["looking_for"], updates["looking_for"])
+        if updates["looking_for"] not in ("Erkak","Ayol","all"): raise web.HTTPBadRequest(text="Invalid preference")
     if not updates:
         raise web.HTTPBadRequest(text="No profile changes")
     with db() as conn:
