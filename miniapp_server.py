@@ -145,7 +145,7 @@ async def me(request):
             row = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         conn.execute("UPDATE users SET last_seen=? WHERE id=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), uid))
         photo = conn.execute("SELECT 1 FROM user_photos WHERE user_id=?", (uid,)).fetchone()
-        return web.json_response({"user": profile(row), "has_consent": bool(row["consent_at"]), "has_photo": bool(photo) or bool(row["photo_id"]), "is_admin": uid in admin_ids()})
+        data=profile(row)\n        if photo and not data.get("photo_id"): data["photo_id"]="uploaded"\n        return web.json_response({"user": data, "has_consent": bool(row["consent_at"]), "has_photo": bool(photo) or bool(row["photo_id"]), "is_admin": uid in admin_ids()})
 
 
 async def discover(request):
@@ -155,7 +155,7 @@ async def discover(request):
         if not me_row or me_row["banned"]:
             raise web.HTTPForbidden(text="Account unavailable")
         rows = conn.execute("""
-          SELECT u.id,u.name,u.age,u.gender,u.city,u.bio,u.photo_id,u.last_seen
+          SELECT u.id,u.name,u.age,u.gender,u.city,u.bio,CASE WHEN u.photo_id IS NOT NULL AND u.photo_id<>'' THEN u.photo_id WHEN EXISTS(SELECT 1 FROM user_photos ph WHERE ph.user_id=u.id) THEN 'uploaded' ELSE '' END photo_id,u.last_seen
           FROM users u
           WHERE u.id<>? AND u.active=1 AND u.banned=0 AND u.incognito=0
             AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.name IS NOT NULL AND u.name<>'' AND u.gender IN ('Erkak','Ayol') AND u.age BETWEEN ? AND ?
