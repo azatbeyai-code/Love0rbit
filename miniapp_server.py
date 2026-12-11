@@ -128,7 +128,7 @@ async def discover(request):
           SELECT u.id,u.name,u.age,u.gender,u.city,u.bio,u.photo_id,u.last_seen
           FROM users u
           WHERE u.id<>? AND u.active=1 AND u.banned=0 AND u.incognito=0
-            AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.age BETWEEN ? AND ?
+            AND u.moderation_status='approved' AND u.consent_at IS NOT NULL AND u.name IS NOT NULL AND u.name<>'' AND u.gender IN ('Erkak','Ayol') AND u.age BETWEEN ? AND ?
             AND u.looking_for IN ('', ?, 'all')
             AND (? IN ('', 'all') OR u.gender=?)
             AND (?='' OR u.city LIKE '%' || ? || '%')
@@ -287,7 +287,8 @@ async def update_profile(request):
         if not conn.execute("SELECT 1 FROM users WHERE id=?",(uid,)).fetchone():
             raise web.HTTPNotFound(text="Profile not found")
         cols=", ".join(f"{k}=?" for k in updates)
-        conn.execute(f"UPDATE users SET {cols} WHERE id=?",(*updates.values(),uid))
+        now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+        conn.execute(f"UPDATE users SET {cols},registered_at=COALESCE(registered_at,?),last_seen=? WHERE id=?",(*updates.values(),now,now,uid))
         conn.commit()
         row=conn.execute("SELECT * FROM users WHERE id=?",(uid,)).fetchone()
         return web.json_response({"user":profile(row)})
