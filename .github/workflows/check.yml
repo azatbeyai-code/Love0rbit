@@ -38,6 +38,7 @@ jobs:
           cols = {r["name"] for r in main.all_rows("PRAGMA table_info(users)")}
           assert {"language", "consent_at", "premium_until", "last_seen", "first_seen_at",
                   "registered_at", "language_selected", "boost_until", "incognito", "moderation_status"} <= cols
+          now = datetime.now(timezone.utc).isoformat()
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='support_tickets'")
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='super_likes'")
           assert main.one("SELECT name FROM sqlite_master WHERE type='table' AND name='admin_audit'")
@@ -53,7 +54,6 @@ jobs:
           main.record_admin_action(8501495238, "ci_test", 1002, "audit smoke test")
           assert main.one("SELECT action FROM admin_audit WHERE admin_id=?", (8501495238,))["action"] == "ci_test"
 
-          now = datetime.now(timezone.utc).isoformat()
           future = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
           past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
           main.run(
