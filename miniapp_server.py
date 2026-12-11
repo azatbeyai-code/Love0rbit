@@ -162,7 +162,7 @@ async def likes(request):
         rows = conn.execute("""SELECT u.id,u.name,u.age,u.city,u.bio,u.photo_id,l.created_at,
           EXISTS(SELECT 1 FROM likes x WHERE x.liker=? AND x.liked=u.id) AS mutual
           FROM likes l JOIN users u ON u.id=l.liker
-          WHERE l.liked=? AND u.banned=0 AND u.active=1 ORDER BY l.created_at DESC LIMIT 100""", (uid,uid)).fetchall()
+          WHERE l.liked=? AND u.banned=0 AND u.active=1 AND u.consent_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM blocks x WHERE (x.blocker=? AND x.blocked=u.id) OR (x.blocker=u.id AND x.blocked=?)) ORDER BY l.created_at DESC LIMIT 100""", (uid,uid,uid,uid)).fetchall()
         return web.json_response({"profiles":[dict(r) for r in rows]})
 
 
@@ -334,6 +334,37 @@ async def admin_overview(request):
         return web.json_response({"stats":counts,"reports":pending})
 
 
+async def admin_users(request):
+    if request["uid"] not in admin_ids(): raise web.HTTPForbidden(text="Admin only")
+    q=request.query.get("q","").strip()[:100]
+    with db() as conn:
+        rows=conn.execute("""SELECT id,name,age,city,active,banned,moderation_status FROM users
+          WHERE (?='' OR name LIKE '%'||?||'%' OR city LIKE '%'||?||'%' OR CAST(id AS TEXT)=?)
+          ORDER BY registered_at DESC LIMIT 100""",(q,q,q,q)).fetchall()
+        return web.json_response({"users":[dict(r) for r in rows]})
+
+
+async def admin_update_user(request):
+    admin=request["uid"]
+    if admin not in admin_ids(): raise web.HTTPForbidden(text="Admin only")
+    target=int(request.match_info["user_id"])
+    data=await request.json()
+    updates={}
+    if "banned" in data: updates["banned"]=int(bool(data["banned"]))
+    if "active" in data: updates["active"]=int(bool(data["active"]))
+    if "moderation_status" in data:
+        if data["moderation_status"] not in ("approved","pending","rejected"): raise web.HTTPBadRequest(text="Invalid moderation status")
+        updates["moderation_status"]=data["moderation_status"]
+    if not updates: raise web.HTTPBadRequest(text="No changes")
+    with db() as conn:
+        if not conn.execute("SELECT 1 FROM users WHERE id=?",(target,)).fetchone(): raise web.HTTPNotFound(text="User not found")
+        conn.execute("UPDATE users SET "+", ".join(f"{k}=?" for k in updates)+" WHERE id=?",(*updates.values(),target))
+        conn.execute("INSERT INTO admin_audit(admin_id,action,target_id,details,created_at) VALUES(?,?,?,?,?)",
+          (admin,"miniapp_user_update",target,json.dumps(updates,ensure_ascii=False),time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
+        conn.commit()
+    return web.json_response({"ok":True})
+
+
 async def admin_report(request):
     uid=request["uid"]
     if uid not in ADMIN_IDS: raise web.HTTPForbidden(text="Admin only")
@@ -368,6 +399,8 @@ def create_app():
     app.router.add_patch("/api/settings",settings)
     app.router.add_post("/api/safety/{kind:block|report}/{user_id}",safety_action)
     app.router.add_get("/api/admin",admin_overview)
+    app.router.add_get("/api/admin/users",admin_users)
+    app.router.add_patch("/api/admin/users/{user_id}",admin_update_user)
     app.router.add_patch("/api/admin/reports/{report_id}",admin_report)
     app.router.add_static("/", str(ROOT/"miniapp"), show_index=True)
     return app
