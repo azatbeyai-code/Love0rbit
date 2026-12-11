@@ -25,7 +25,66 @@ else if(tab==="likes"||tab==="matches"){const d=await api(tab==="likes"?"/api/li
 else if(tab==="chats"){const d=await api("/api/chats");root.innerHTML=header(t("chats"))+(d.chats.length?d.chats.map(c=>`<button class="chat-row" data-open-chat="${c.id}"><span class="mini-avatar">♡</span><span><b>${esc(c.name)}</b><small>${esc(c.last_message||"")}</small></span></button>`).join(""):empty(t("noData")))}
 else if(tab==="profile"){renderProfile(false);return}
 }catch(e){root.innerHTML=empty(e.message)+`<button class="primary wide" id="retryLoad">Qayta urinish</button>`;document.getElementById("retryLoad")?.addEventListener("click",renderTab)}}
-function renderProfile(first){document.getElementById("content").innerHTML=header(first?(lang==="uz"?"Ro‘yxatdan o‘tish":lang==="ru"?"Регистрация":"Sign up"):t("profile"))+`<form id="profileForm" class="form-card"><label>${t("name")}<input name="name" maxlength="80" required value="${esc(me?.name)}"></label><label>${t("age")}<input name="age" type="number" min="18" max="99" required value="${esc(me?.age)}"></label><label>${t("gender")}<select name="gender"><option value="male" ${me?.gender==="male"?"selected":""}>${t("male")}</option><option value="female" ${me?.gender==="female"?"selected":""}>${t("female")}</option></select></label><label>${t("looking")}<select name="looking_for"><option value="all" ${me?.looking_for==="all"?"selected":""}>${t("all")}</option><option value="male" ${me?.looking_for==="male"?"selected":""}>${t("male")}</option><option value="female" ${me?.looking_for==="female"?"selected":""}>${t("female")}</option></select></label><label>${t("city")}<input name="city" maxlength="100" value="${esc(me?.city)}"></label><label>${t("bio")}<textarea name="bio" maxlength="500" rows="3">${esc(me?.bio)}</textarea></label><label class="photo-picker">${lang==="uz"?"Profil rasmi":lang==="ru"?"Фото профиля":"Profile photo"}<input id="profilePhoto" type="file" accept="image/jpeg,image/png,image/webp" ${first?"required":""}><small>JPG / PNG / WEBP · 8 MB</small></label><div class="profile-photo-preview" id="profilePhotoPreview">♡</div><button class="primary wide" type="submit">${first?(lang==="uz"?"Ro‘yxatdan o‘tish":lang==="ru"?"Зарегистрироваться":"Create account"):t("save")}</button></form><h3 class="subhead">${t("settings")}</h3><div id="settings" class="form-card"></div>${isAdmin?`<button class="secondary wide" id="adminOpen">${t("admin")}</button>`:""}`;document.getElementById("profilePhoto")?.addEventListener("change",e=>{const f=e.target.files?.[0];if(f){const im=document.getElementById("profilePhotoPreview");im.innerHTML="";const el=document.createElement("img");el.src=URL.createObjectURL(f);im.append(el)}});document.getElementById("profileForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),body=Object.fromEntries(f.entries());delete body.profilePhoto;body.age=Number(body.age);if(first&&!document.getElementById("profilePhoto")?.files?.length)return tg?.showAlert?.(lang==="uz"?"Profil rasmini tanlang":lang==="ru"?"Добавьте фото профиля":"Please add a profile photo");try{const d=await api("/api/profile",{method:"PATCH",body:JSON.stringify(body)});me=d.user;const photo=document.getElementById("profilePhoto")?.files?.[0];if(photo){const fd=new FormData();fd.append("photo",photo);await api("/api/profile/photo",{method:"POST",body:fd)};me.photo_id="uploaded"}tg?.HapticFeedback?.notificationOccurred?.("success");tg?.showAlert?.(t("profileSaved"));tab="discover";await renderTab()}catch(err){tg?.showAlert?.(err.message)}};loadSettings();document.getElementById("adminOpen")?.addEventListener("click",renderAdmin)}
+function renderProfile(first){
+ const root=document.getElementById("content");
+ const heading=first?(lang==="uz"?"Ro‘yxatdan o‘tish":lang==="ru"?"Регистрация":"Sign up"):t("profile");
+ root.innerHTML=header(heading)+`
+ <form id="profileForm" class="form-card">
+ <label>${t("name")}<input name="name" maxlength="80" required value="${esc(me?.name)}"></label>
+ <label>${t("age")}<input name="age" type="number" min="18" max="99" required value="${esc(me?.age)}"></label>
+ <label>${t("gender")}<select name="gender">
+ <option value="male" ${me?.gender==="male"?"selected":""}>${t("male")}</option>
+ <option value="female" ${me?.gender==="female"?"selected":""}>${t("female")}</option>
+ </select></label>
+ <label>${t("looking")}<select name="looking_for">
+ <option value="all" ${me?.looking_for==="all"?"selected":""}>${t("all")}</option>
+ <option value="male" ${me?.looking_for==="male"?"selected":""}>${t("male")}</option>
+ <option value="female" ${me?.looking_for==="female"?"selected":""}>${t("female")}</option>
+ </select></label>
+ <label>${t("city")}<input name="city" maxlength="100" value="${esc(me?.city)}"></label>
+ <label>${t("bio")}<textarea name="bio" maxlength="500" rows="3">${esc(me?.bio)}</textarea></label>
+ <label class="photo-picker">${lang==="uz"?"Profil rasmi":lang==="ru"?"Фото профиля":"Profile photo"}
+ <input id="profilePhoto" type="file" accept="image/jpeg,image/png,image/webp" ${first?"required":""}>
+ <small>JPG / PNG / WEBP · 8 MB</small></label>
+ <div class="profile-photo-preview" id="profilePhotoPreview">♡</div>
+ <button class="primary wide" type="submit">${first?(lang==="uz"?"Ro‘yxatdan o‘tish":lang==="ru"?"Зарегистрироваться":"Create account"):t("save")}</button>
+ </form><h3 class="subhead">${t("settings")}</h3><div id="settings" class="form-card"></div>
+ ${isAdmin?`<button class="secondary wide" id="adminOpen">${t("admin")}</button>`:""}`;
+ const photoInput=document.getElementById("profilePhoto");
+ photoInput?.addEventListener("change",e=>{
+  const file=e.target.files?.[0];
+  if(!file)return;
+  const preview=document.getElementById("profilePhotoPreview");
+  preview.innerHTML="";
+  const img=document.createElement("img");
+  img.src=URL.createObjectURL(file);
+  preview.append(img);
+ });
+ document.getElementById("profileForm").onsubmit=async e=>{
+  e.preventDefault();
+  const form=new FormData(e.target);
+  const body=Object.fromEntries(form.entries());
+  body.age=Number(body.age);
+  const photo=photoInput?.files?.[0];
+  if(first&&!photo){tg?.showAlert?.(lang==="uz"?"Profil rasmini tanlang":lang==="ru"?"Добавьте фото профиля":"Please add a profile photo");return;}
+  try{
+   const data=await api("/api/profile",{method:"PATCH",body:JSON.stringify(body)});
+   me=data.user;
+   if(photo){
+    const fd=new FormData();
+    fd.append("photo",photo);
+    await api("/api/profile/photo",{method:"POST",body:fd});
+    me.photo_id="uploaded";
+   }
+   tg?.HapticFeedback?.notificationOccurred?.("success");
+   tg?.showAlert?.(t("profileSaved"));
+   tab="discover";
+   await renderTab();
+  }catch(err){tg?.showAlert?.(err.message);}
+ };
+ loadSettings();
+ document.getElementById("adminOpen")?.addEventListener("click",renderAdmin);
+}
 async function loadSettings(){try{const s=await api("/api/settings");document.getElementById("settings").innerHTML=`<label class="check"><input type="checkbox" id="active" ${s.active?"checked":""}> ${t("active")}</label><label class="check"><input type="checkbox" id="incognito" ${s.incognito?"checked":""}> ${t("incognito")}</label><label>${t("minAge")}<input id="minAge" type="number" min="18" max="99" value="${s.min_age}"></label><label>${t("maxAge")}<input id="maxAge" type="number" min="18" max="99" value="${s.max_age}"></label><label>${t("searchCity")}<input id="searchCity" value="${esc(s.search_city)}"></label><button class="secondary wide" id="saveSettings">${t("save")}</button>`;document.getElementById("saveSettings").onclick=async()=>{try{await api("/api/settings",{method:"PATCH",body:JSON.stringify({active:document.getElementById("active").checked,incognito:document.getElementById("incognito").checked,min_age:Number(document.getElementById("minAge").value),max_age:Number(document.getElementById("maxAge").value),search_city:document.getElementById("searchCity").value,language:lang})});tg?.showAlert?.(t("profileSaved"))}catch(e){tg?.showAlert?.(e.message)}}}catch{}}
 async function renderChat(id){currentChat=Number(id);const d=await api(`/api/chats/${id}/messages`);document.getElementById("content").innerHTML=`<button class="back" id="back">← ${t("chats")}</button><div class="messages" id="messages">${d.messages.map(m=>`<div class="bubble ${m.sender_id===me.id?"mine":""}">${esc(m.body)}</div>`).join("")}</div><form class="composer" id="composer"><input name="body" maxlength="4000" placeholder="${t("message")}" required><button class="primary">${t("send")}</button></form>`;document.getElementById("back").onclick=()=>{tab="chats";renderTab()};document.getElementById("composer").onsubmit=async e=>{e.preventDefault();const input=e.target.elements.body;try{await api(`/api/chats/${id}/messages`,{method:"POST",body:JSON.stringify({body:input.value})});input.value="";renderChat(id)}catch(err){tg?.showAlert?.(err.message)}}}
 async function renderAdmin(){try{const d=await api("/api/admin");document.getElementById("content").innerHTML=header(t("admin"))+`<div class="stats"><div><b>${d.stats.users}</b><small>${t("users")}</small></div><div><b>${d.stats.reports}</b><small>${t("reports")}</small></div></div><form id="adminSearch" class="admin-search"><input name="q" placeholder="${t("users")} / ID / city"><button class="primary">${t("discover")}</button></form><div id="adminUsers"></div><h3 class="subhead">${t("reports")}</h3>`+(d.reports.length?d.reports.map(r=>`<div class="report"><b>#${r.id} · ${r.reporter} → ${r.reported}</b><p>${esc(r.reason)}</p><button class="secondary" data-review="${r.id}">${t("reviewed")}</button></div>`).join(""):empty(t("noData")));document.getElementById("adminSearch").onsubmit=async e=>{e.preventDefault();const q=new FormData(e.target).get("q");const u=await api("/api/admin/users?q="+encodeURIComponent(q));document.getElementById("adminUsers").innerHTML=u.users.map(x=>`<div class="report"><b>${esc(x.name)} · ${x.id}</b><p>${esc(x.city)} · ${x.age} · ${x.moderation_status}</p><button class="secondary" data-ban="${x.id}" data-value="${x.banned?0:1}">${x.banned?"Unban":"Ban"}</button><button class="secondary" data-active="${x.id}" data-value="${x.active?0:1}">${x.active?"Hide":"Show"}</button></div>`).join("")||empty(t("noData"))}}catch(e){tg?.showAlert?.(e.message)}}
